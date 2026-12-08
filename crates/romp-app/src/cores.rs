@@ -475,18 +475,34 @@ pub fn reads_zipped_disks(core_id: &str) -> bool {
     core_id == "puae"
 }
 
-/// Emulators that stack two screens in one frame, which RomP shows in two windows.
-pub fn splits_screens(core_id: &str) -> bool {
-    matches!(core_id, "melondsds" | "azahar")
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ScreenLayout {
+    Single,
+    Stacked,
+    Split { bottom_inset: f32 },
 }
 
-/// The part of the frame's width beside the bottom screen on each side: the 3DS bottom
-/// screen is 320 wide, centred under the 400-wide top one.
-pub fn bottom_inset(core_id: &str) -> f32 {
-    if core_id == "azahar" {
-        0.1
-    } else {
-        0.0
+impl ScreenLayout {
+    /// The fraction of the frame beside the bottom screen on each side.
+    pub fn bottom_inset(self) -> f32 {
+        match self {
+            Self::Split { bottom_inset } => bottom_inset,
+            _ => 0.0,
+        }
+    }
+
+    pub fn pointer_pressed(self, v: f32, pressed: bool) -> bool {
+        // melonDS DS clamps out-of-bounds touches to the edge of the touch screen.
+        pressed && (self != Self::Stacked || v >= 0.5)
+    }
+}
+
+pub fn screen_layout(core_id: &str) -> ScreenLayout {
+    match core_id {
+        "melondsds" => ScreenLayout::Stacked,
+        // The 320-wide bottom screen is centred under the 400-wide top screen.
+        "azahar" => ScreenLayout::Split { bottom_inset: 0.1 },
+        _ => ScreenLayout::Single,
     }
 }
 
@@ -547,7 +563,7 @@ pub fn default_options(core_id: &str, vulkan: bool) -> Vec<(String, String)> {
             ("pcsx2_renderer", "OpenGL"),
             ("pcsx2_shared_memory_cards", "disabled"),
         ],
-        // Both screens stacked with no gap, which Romp splits into two windows, touched with the mouse.
+        // Both screens stacked with no gap in one window, with mouse input on the touch screen.
         "melondsds" => &[
             ("melonds_touch_mode", "touch"),
             ("melonds_show_cursor", "disabled"),
@@ -926,11 +942,22 @@ mod tests {
     }
 
     #[test]
-    fn two_screen_systems_split_and_the_3ds_bottom_one_is_narrower() {
-        assert!(splits_screens("melondsds") && splits_screens("azahar"));
-        assert!(!splits_screens("snes9x"));
-        assert_eq!(bottom_inset("azahar"), 0.1);
-        assert_eq!(bottom_inset("melondsds"), 0.0);
+    fn ds_screens_stay_together_and_3ds_screens_split() {
+        assert_eq!(screen_layout("melondsds"), ScreenLayout::Stacked);
+        assert_eq!(
+            screen_layout("azahar"),
+            ScreenLayout::Split { bottom_inset: 0.1 }
+        );
+        assert_eq!(screen_layout("snes9x"), ScreenLayout::Single);
+    }
+
+    #[test]
+    fn stacked_ds_only_touches_the_lower_screen() {
+        let layout = screen_layout("melondsds");
+        assert!(!layout.pointer_pressed(0.49, true));
+        assert!(layout.pointer_pressed(0.5, true));
+        assert!(!layout.pointer_pressed(0.75, false));
+        assert!(screen_layout("azahar").pointer_pressed(0.25, true));
     }
 
     #[test]

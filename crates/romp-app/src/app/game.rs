@@ -1540,8 +1540,7 @@ impl Controller {
                     options
                 }
             },
-            split_screens: crate::cores::splits_screens(core.id),
-            bottom_inset: crate::cores::bottom_inset(core.id),
+            screen_layout: crate::cores::screen_layout(core.id),
             gamepads: self.gamepads.clone(),
             players: self.players.clone(),
             prefs,

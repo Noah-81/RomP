@@ -1,3 +1,4 @@
+use crate::cores::ScreenLayout;
 use crate::gamepads::Gamepads;
 use crate::input::{self, map_key, Command, Controls, KeyAction};
 use crate::mapping::{Hotkey, Mappings};
@@ -61,10 +62,7 @@ pub struct GameOptions {
     pub graphics_failed: Option<GraphicsFailed>,
     pub first_frame: Box<dyn Fn()>,
     pub options: Vec<(String, String)>,
-    pub split_screens: bool,
-    /// The part of the frame's width beside the bottom screen, on each side, when it is
-    /// narrower than the top one, as on the 3DS.
-    pub bottom_inset: f32,
+    pub screen_layout: ScreenLayout,
     pub gamepads: Rc<RefCell<Gamepads>>,
     pub players: Rc<RefCell<Assignments>>,
     pub prefs: Preferences,
@@ -185,8 +183,7 @@ pub fn run(
             graphics_failed: None,
             first_frame: Box::new(|| {}),
             options: as_romp.map_or_else(Vec::new, |id| crate::cores::default_options(id, vulkan)),
-            split_screens: as_romp.is_some_and(crate::cores::splits_screens),
-            bottom_inset: as_romp.map_or(0.0, crate::cores::bottom_inset),
+            screen_layout: as_romp.map_or(ScreenLayout::Single, crate::cores::screen_layout),
             gamepads: Rc::new(RefCell::new(Gamepads::new())),
             players: Rc::default(),
             prefs: Preferences::default(),
@@ -277,7 +274,7 @@ struct Game {
     held_keys: RefCell<HashSet<u32>>,
     modifiers: Cell<u16>,
     rotation: Cell<u8>,
-    bottom_inset: f32,
+    screen_layout: ScreenLayout,
     aim: Cell<(i16, i16)>,
     title: String,
     screenshot_dir: PathBuf,
@@ -466,8 +463,13 @@ impl Game {
 
     fn pointer(&self, u: f32, v: f32, pressed: bool, bottom_half: bool) {
         let (u, v) = crate::rotation::unrotate_point(u, v, self.rotation.get());
-        let inset = if bottom_half { self.bottom_inset } else { 0.0 };
+        let inset = if bottom_half {
+            self.screen_layout.bottom_inset()
+        } else {
+            0.0
+        };
         let (x, y) = input::pointer_coords(u, v, bottom_half, inset);
+        let pressed = self.screen_layout.pointer_pressed(v, pressed);
         self.aim.set((x, y));
         self.send(&AppMsg::Pointer { x, y, pressed });
     }
@@ -1429,7 +1431,7 @@ pub fn launch(
     ui.set_has_menu(true);
     ui.set_status(tr!("Starting…").into());
     let mut windows = vec![ui];
-    if opts.split_screens {
+    if matches!(opts.screen_layout, ScreenLayout::Split { .. }) {
         let window = GameWindow::new()?;
         window.set_game_title(format!("{} — Touch screen", opts.title).into());
         windows.push(window);
@@ -1508,7 +1510,7 @@ pub fn launch(
             held_keys: RefCell::default(),
             modifiers: Cell::new(0),
             rotation: Cell::new(0),
-            bottom_inset: opts.bottom_inset,
+            screen_layout: opts.screen_layout,
             aim: Cell::new((0, 0)),
             title: opts.title.clone(),
             screenshot_dir: opts.save_dir.join(crate::screenshot::FOLDER),
@@ -1655,9 +1657,10 @@ pub fn launch(
                     ) {
                         (Some(bottom), Some((top_half, bottom_half, half))) => {
                             show_frame(ui, &game.shading[0], top_half, info.width, half, 0.0);
-                            if game.bottom_inset > 0.0 {
+                            let bottom_inset = game.screen_layout.bottom_inset();
+                            if bottom_inset > 0.0 {
                                 let (screen, width) =
-                                    inset_columns(bottom_half, info.width, half, game.bottom_inset);
+                                    inset_columns(bottom_half, info.width, half, bottom_inset);
                                 show_frame(bottom, &game.shading[1], &screen, width, half, 0.0);
                             } else {
                                 show_frame(bottom, &game.shading[1], bottom_half, info.width, half, 0.0);
