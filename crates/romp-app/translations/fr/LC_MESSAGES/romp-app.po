@@ -939,6 +939,10 @@ msgid "Look"
 msgstr "Rendu"
 
 #: crates/romp-app/ui/game.slint
+msgid "Live"
+msgstr "En direct"
+
+#: crates/romp-app/ui/game.slint
 msgid "Hardcore mode: you can save, but not load."
 msgstr "Mode hardcore : vous pouvez sauvegarder, mais pas charger."
 

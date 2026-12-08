@@ -534,6 +534,8 @@ export component GameWindow inherits Window {
     callback open-controllers();
     callback quit();
     in property <image> frame;
+    in property <[image]> nuzlocke-sprites;
+    in property <bool> nuzlocke-live;
     in property <float> aspect: 4 / 3;
     in property <string> status;
     in property <string> look-label;
@@ -615,6 +617,32 @@ export component GameWindow inherits Window {
             height: self.width / root.aspect;
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
+        }
+
+        if root.aspect == 2 && !root.menu-open && root.nuzlocke-sprites.length > 0: Rectangle {
+            x: frame.x + 2 * frame.width / 3;
+            y: frame.y;
+            width: frame.width / 3;
+            height: frame.height / 2;
+            if root.nuzlocke-live: Text {
+                y: 0px;
+                width: parent.width;
+                height: 22px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                color: #a4d5a8;
+                font-size: 12px;
+                text: @tr("Live");
+            }
+            for sprite[i] in root.nuzlocke-sprites: Image {
+                source: sprite;
+                width: min(parent.width / 3, max(0px, parent.height - 22px) / 2);
+                height: self.width;
+                x: (parent.width - 3 * self.width) / 2 + mod(i, 3) * self.width;
+                y: (parent.height + 22px - 2 * self.height) / 2 + floor(i / 3) * self.height;
+                image-fit: contain;
+                image-rendering: pixelated;
+            }
         }
 
         TouchArea {

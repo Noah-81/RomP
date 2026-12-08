@@ -478,7 +478,7 @@ pub fn reads_zipped_disks(core_id: &str) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ScreenLayout {
     Single,
-    Stacked,
+    HybridTop,
     Split { bottom_inset: f32 },
 }
 
@@ -491,15 +491,18 @@ impl ScreenLayout {
         }
     }
 
-    pub fn pointer_pressed(self, v: f32, pressed: bool) -> bool {
-        // melonDS DS clamps out-of-bounds touches to the edge of the touch screen.
-        pressed && (self != Self::Stacked || v >= 0.5)
+    pub fn pointer_pressed(self, u: f32, v: f32, pressed: bool) -> bool {
+        // With the 2:1 hybrid ratio, the touch screen occupies the lower half of the right third.
+        // melonDS DS clamps clicks outside that rectangle to the edge of the touch screen.
+        pressed
+            && (self != Self::HybridTop
+                || ((2.0 / 3.0..=1.0).contains(&u) && (0.5..=1.0).contains(&v)))
     }
 }
 
 pub fn screen_layout(core_id: &str) -> ScreenLayout {
     match core_id {
-        "melondsds" => ScreenLayout::Stacked,
+        "melondsds" => ScreenLayout::HybridTop,
         // The 320-wide bottom screen is centred under the 400-wide top screen.
         "azahar" => ScreenLayout::Split { bottom_inset: 0.1 },
         _ => ScreenLayout::Single,
@@ -563,13 +566,15 @@ pub fn default_options(core_id: &str, vulkan: bool) -> Vec<(String, String)> {
             ("pcsx2_renderer", "OpenGL"),
             ("pcsx2_shared_memory_cards", "disabled"),
         ],
-        // Both screens stacked with no gap in one window, with mouse input on the touch screen.
+        // Large top screen on the left, with only the touch screen in the right column.
         "melondsds" => &[
             ("melonds_touch_mode", "touch"),
             ("melonds_show_cursor", "disabled"),
             ("melonds_number_of_screen_layouts", "1"),
-            ("melonds_screen_layout1", "top-bottom"),
+            ("melonds_screen_layout1", "hybrid-top"),
             ("melonds_screen_gap", "0"),
+            ("melonds_hybrid_ratio", "2"),
+            ("melonds_hybrid_small_screen", "one"),
         ],
         // The top screen over the bottom one, centred, which Romp splits into two windows. Its
         // user folder goes in the game's save folder, the only place the sandbox lets it write.
@@ -943,7 +948,7 @@ mod tests {
 
     #[test]
     fn ds_screens_stay_together_and_3ds_screens_split() {
-        assert_eq!(screen_layout("melondsds"), ScreenLayout::Stacked);
+        assert_eq!(screen_layout("melondsds"), ScreenLayout::HybridTop);
         assert_eq!(
             screen_layout("azahar"),
             ScreenLayout::Split { bottom_inset: 0.1 }
@@ -952,12 +957,16 @@ mod tests {
     }
 
     #[test]
-    fn stacked_ds_only_touches_the_lower_screen() {
+    fn hybrid_ds_only_touches_the_small_screen() {
         let layout = screen_layout("melondsds");
-        assert!(!layout.pointer_pressed(0.49, true));
-        assert!(layout.pointer_pressed(0.5, true));
-        assert!(!layout.pointer_pressed(0.75, false));
-        assert!(screen_layout("azahar").pointer_pressed(0.25, true));
+        assert!(!layout.pointer_pressed(0.5, 0.75, true));
+        assert!(!layout.pointer_pressed(0.8, 0.49, true));
+        assert!(!layout.pointer_pressed(1.01, 0.75, true));
+        assert!(!layout.pointer_pressed(0.8, 1.01, true));
+        assert!(layout.pointer_pressed(2.0 / 3.0, 0.5, true));
+        assert!(layout.pointer_pressed(0.8, 0.75, true));
+        assert!(!layout.pointer_pressed(0.8, 0.75, false));
+        assert!(screen_layout("azahar").pointer_pressed(0.25, 0.25, true));
     }
 
     #[test]

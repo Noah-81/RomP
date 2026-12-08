@@ -6,6 +6,7 @@ mod history;
 mod installs;
 mod navigation;
 mod notifications;
+mod nuzlocke;
 mod play_status;
 mod save_sync;
 mod screenshots;

@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 /// The `AppMsg::FastForward` speed that runs the game as fast as the computer allows.
 pub const FAST_FORWARD_UNLIMITED: u8 = u8::MAX;
@@ -62,6 +63,32 @@ pub enum AppMsg {
         status: i32,
         body: Vec<u8>,
     },
+    WatchNuzlocke(NuzlockeLayouts),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NuzlockeLayouts {
+    #[serde(rename = "jeux")]
+    pub games: BTreeMap<String, NuzlockeLayout>,
+    #[serde(rename = "familles")]
+    pub families: BTreeMap<String, NuzlockeLayout>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct NuzlockeLayout {
+    pub gen: u8,
+    #[serde(rename = "pointeur")]
+    pub pointer: Option<u32>,
+    #[serde(rename = "decalage")]
+    pub offset: Option<u32>,
+    #[serde(rename = "equipe")]
+    pub team: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NuzlockeTeam {
+    pub code: String,
+    pub bytes: Vec<u8>,
 }
 
 /// One achievement as a list shows it.
@@ -188,4 +215,5 @@ pub enum RunnerMsg {
     Unpacking {
         percent: u8,
     },
+    NuzlockeTeam(Option<NuzlockeTeam>),
 }

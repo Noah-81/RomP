@@ -11,14 +11,16 @@ use crate::session::{Session, SessionConfig, SessionEvent};
 use crate::GameWindow;
 use crate::{LookRow, PortRow};
 use anyhow::Context;
-use romp_proto::msg::{AppMsg, RunnerMsg, FAST_FORWARD_UNLIMITED};
+use romp_proto::msg::{AppMsg, NuzlockeLayouts, NuzlockeTeam, RunnerMsg, FAST_FORWARD_UNLIMITED};
 use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer, Timer, TimerMode};
 use slint::{ModelRc, VecModel};
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::rc::{Rc, Weak};
+use std::sync::mpsc;
 use std::time::Duration;
+use tokio::sync::watch;
 use tr::tr;
 
 pub type SavePorts = Box<dyn Fn(Vec<(u8, u32)>)>;
@@ -91,12 +93,32 @@ pub struct CoreGame {
     _timer: Timer,
 }
 
+struct Nuzlocke {
+    layouts: Option<mpsc::Receiver<NuzlockeLayouts>>,
+    team: watch::Sender<Option<NuzlockeTeam>>,
+}
+
 pub enum RunningGame {
     Core(CoreGame),
     External(crate::external::Running),
 }
 
 impl RunningGame {
+    pub fn watch_nuzlocke(
+        &self,
+        layouts: mpsc::Receiver<NuzlockeLayouts>,
+        team: watch::Sender<Option<NuzlockeTeam>>,
+    ) -> Option<slint::Weak<GameWindow>> {
+        let Self::Core(core) = self else {
+            return None;
+        };
+        *core.game.nuzlocke.borrow_mut() = Some(Nuzlocke {
+            layouts: Some(layouts),
+            team,
+        });
+        Some(core.game.primary().as_weak())
+    }
+
     pub fn wait_exit(&self, timeout: Duration) -> bool {
         match self {
             Self::Core(core) => core.game.session.borrow().wait_exit(timeout),
@@ -275,6 +297,7 @@ struct Game {
     modifiers: Cell<u16>,
     rotation: Cell<u8>,
     screen_layout: ScreenLayout,
+    nuzlocke: RefCell<Option<Nuzlocke>>,
     aim: Cell<(i16, i16)>,
     title: String,
     screenshot_dir: PathBuf,
@@ -469,7 +492,7 @@ impl Game {
             0.0
         };
         let (x, y) = input::pointer_coords(u, v, bottom_half, inset);
-        let pressed = self.screen_layout.pointer_pressed(v, pressed);
+        let pressed = self.screen_layout.pointer_pressed(u, v, pressed);
         self.aim.set((x, y));
         self.send(&AppMsg::Pointer { x, y, pressed });
     }
@@ -1511,6 +1534,7 @@ pub fn launch(
             modifiers: Cell::new(0),
             rotation: Cell::new(0),
             screen_layout: opts.screen_layout,
+            nuzlocke: RefCell::new(None),
             aim: Cell::new((0, 0)),
             title: opts.title.clone(),
             screenshot_dir: opts.save_dir.join(crate::screenshot::FOLDER),
@@ -1571,6 +1595,18 @@ pub fn launch(
         let mut vulkan_reported = false;
         move || {
             let Some(game) = weak.upgrade() else { return };
+            if let Some(nuzlocke) = game.nuzlocke.borrow_mut().as_mut() {
+                if let Some(layouts) = &nuzlocke.layouts {
+                    match layouts.try_recv() {
+                        Ok(layouts) => {
+                            game.send(&AppMsg::WatchNuzlocke(layouts));
+                            nuzlocke.layouts = None;
+                        }
+                        Err(mpsc::TryRecvError::Disconnected) => nuzlocke.layouts = None,
+                        Err(mpsc::TryRecvError::Empty) => {}
+                    }
+                }
+            }
             let ui = game.primary();
             let (inputs, states): (Vec<_>, Vec<_>) = {
                 let mut pads = gamepads.borrow_mut();
@@ -1692,6 +1728,12 @@ pub fn launch(
             game.screenshot_saved();
             game.show_achievements(std::time::Instant::now());
             for event in events {
+                if let SessionEvent::Runner(RunnerMsg::NuzlockeTeam(team)) = event {
+                    if let Some(nuzlocke) = game.nuzlocke.borrow().as_ref() {
+                        let _ = nuzlocke.team.send(team);
+                    }
+                    continue;
+                }
                 if let SessionEvent::Runner(RunnerMsg::AchievementsRequest {
                     id,
                     url,

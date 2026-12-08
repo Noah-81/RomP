@@ -5360,6 +5360,7 @@ version = "0.23.1"
 dependencies = [
  "anyhow",
  "arboard",
+ "base64 0.22.1",
  "clap",
  "dirs",
  "dunce",

@@ -1,3 +1,5 @@
+mod nuzlocke;
+
 use anyhow::Context;
 use clap::Parser;
 use romp_libretro as lr;
@@ -335,6 +337,7 @@ fn run(args: &Args, frontend: &mut Frontend, link: &Link) -> anyhow::Result<()> 
     let frame_duration = Duration::from_secs_f64(1.0 / av.timing.fps.max(1.0));
     let mut next_frame_at = Instant::now();
     let mut paused = false;
+    let mut nuzlocke: Option<nuzlocke::Watch> = None;
     // 0 at normal speed, otherwise how many times faster the game runs (`AppMsg::FastForward`).
     let mut speed: u8 = 0;
     let mut last_shown = Instant::now();
@@ -440,6 +443,11 @@ fn run(args: &Args, frontend: &mut Frontend, link: &Link) -> anyhow::Result<()> 
                 AppMsg::AchievementsResponse { id, status, body } => {
                     if let Some(a) = &mut achievements {
                         a.respond(id, status, &body);
+                    }
+                }
+                AppMsg::WatchNuzlocke(layouts) => {
+                    if args.core.file_stem().and_then(|s| s.to_str()) == Some("melondsds_libretro") {
+                        nuzlocke = nuzlocke::Watch::new(&rom, layouts);
                     }
                 }
                 AppMsg::Pad { .. } | AppMsg::Pointer { .. } | AppMsg::Mouse { .. } => {}
@@ -553,6 +561,15 @@ fn run(args: &Args, frontend: &mut Frontend, link: &Link) -> anyhow::Result<()> 
             }
             if saves.tick_sram(&mut core, frontend) {
                 link.send(&RunnerMsg::SramWritten);
+            }
+            if let Some(watch) = &mut nuzlocke {
+                if watch.due(Instant::now()) {
+                    // This view stays on the emulation thread, between calls into the core.
+                    let ram = unsafe { core.memory_region(lr::RETRO_MEMORY_SYSTEM_RAM, frontend) };
+                    if let Some(message) = watch.update(ram.unwrap_or_default()) {
+                        link.send(&message);
+                    }
+                }
             }
         }
         if let Some(a) = &mut achievements {

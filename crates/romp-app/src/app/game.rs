@@ -1613,6 +1613,9 @@ impl Controller {
         };
         match play::launch(options, on_closed, open_controllers) {
             Ok(running) => {
+                if core.id == "melondsds" {
+                    self.watch_nuzlocke(detail.id, &running);
+                }
                 *self.running.borrow_mut() = Some(running);
                 *self.game_mappings.borrow_mut() =
                     Some((detail.platform_slug.clone(), game_mappings));
