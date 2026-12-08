@@ -83,6 +83,12 @@ pub struct NuzlockeLayout {
     pub offset: Option<u32>,
     #[serde(rename = "equipe")]
     pub team: u32,
+    #[serde(rename = "combat")]
+    pub battle_status: Option<u32>,
+    #[serde(rename = "equipe_combat")]
+    pub battle_team: Option<u32>,
+    #[serde(rename = "adversaire")]
+    pub opponent: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

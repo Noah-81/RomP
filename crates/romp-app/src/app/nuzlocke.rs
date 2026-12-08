@@ -1,12 +1,13 @@
 use super::Controller;
 use crate::play::RunningGame;
 use crate::romm::client::{Client, Error};
-use crate::GameWindow;
+use crate::{GameWindow, NuzlockeMember};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use futures_util::future::join_all;
 use romp_proto::msg::{NuzlockeLayouts, NuzlockeTeam};
 use serde::Deserialize;
 use slint::{Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel, Weak};
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::mpsc;
 use std::time::Duration;
@@ -17,21 +18,55 @@ const SPRITES_URL: &str =
 
 #[derive(Deserialize)]
 struct Panel {
-    #[serde(flatten)]
-    roster: Roster,
+    sprites: String,
+    equipe: Vec<Pokemon>,
     #[serde(default)]
     direct: bool,
 }
 
-#[derive(Deserialize, PartialEq)]
-struct Roster {
-    sprites: String,
-    equipe: Vec<Pokemon>,
-}
-
-#[derive(Deserialize, PartialEq)]
+#[derive(Deserialize)]
 struct Pokemon {
     national: u16,
+    nom: String,
+    surnom: String,
+    niveau: Option<i32>,
+    talent: Option<String>,
+    pv: Option<i32>,
+    pv_max: Option<i32>,
+    mort: bool,
+}
+
+#[derive(Default)]
+struct SpriteCache {
+    folder: String,
+    images: HashMap<u16, Option<SharedPixelBuffer<Rgba8Pixel>>>,
+}
+
+impl SpriteCache {
+    async fn load(&mut self, http: &reqwest::Client, folder: &str, team: &[Pokemon]) {
+        if self.folder != folder {
+            self.folder = folder.to_owned();
+            self.images.clear();
+        }
+        if !valid_folder(folder) {
+            return;
+        }
+        let mut missing: Vec<_> = team
+            .iter()
+            .map(|pokemon| pokemon.national)
+            .filter(|id| !self.images.contains_key(id))
+            .collect();
+        missing.sort_unstable();
+        missing.dedup();
+        let images = join_all(missing.into_iter().map(|id| async move {
+            (
+                id,
+                sprite(http, format!("{SPRITES_URL}/{folder}/{id}.png")).await,
+            )
+        }))
+        .await;
+        self.images.extend(images);
+    }
 }
 
 impl Controller {
@@ -67,16 +102,20 @@ impl Controller {
             let path = format!("/echanges/api/nuzlocke/{rom_id}");
             let from_save = format!("{path}/panneau");
             let direct = format!("{path}/direct");
-            let mut shown = None;
+            let mut sprites = SpriteCache::default();
             let panel = client.get_json(&from_save, &[]).await.ok().flatten();
-            show_panel(&http, &window, &mut shown, panel).await;
+            show_panel(&http, &window, &mut sprites, panel).await;
             while teams.changed().await.is_ok() {
                 let team = teams.borrow_and_update().clone();
-                let panel = match team {
-                    Some(team) => send_team(&client, &direct, &team, &teams).await,
+                let panel = match team.as_ref() {
+                    Some(team) => send_team(&client, &direct, team, &teams).await,
                     None => client.get_json(&from_save, &[]).await.ok().flatten(),
                 };
-                show_panel(&http, &window, &mut shown, panel).await;
+                // A rejected RAM sample can return the older save in the middle of a battle.
+                if team.is_some() && panel.as_ref().is_some_and(|panel| !panel.direct) {
+                    continue;
+                }
+                show_panel(&http, &window, &mut sprites, panel).await;
             }
         });
     }
@@ -108,32 +147,46 @@ async fn send_team(
 async fn show_panel(
     http: &reqwest::Client,
     window: &Weak<GameWindow>,
-    shown: &mut Option<Roster>,
+    sprites: &mut SpriteCache,
     panel: Option<Panel>,
 ) {
     let live = panel.as_ref().is_some_and(|p| p.direct);
-    let mut sprites = None;
-    if let Some(panel) = panel {
-        let roster = panel.roster;
-        if shown.as_ref() != Some(&roster) && valid_folder(&roster.sprites) {
-            let images: Vec<_> = join_all(roster.equipe.iter().take(6).map(|p| {
-                sprite(
-                    http,
-                    format!("{SPRITES_URL}/{}/{id}.png", roster.sprites, id = p.national),
-                )
-            }))
-            .await
-            .into_iter()
-            .flatten()
-            .collect();
-            *shown = Some(roster);
-            sprites = Some(images);
-        }
-    }
+    let team = if let Some(mut panel) = panel {
+        panel.equipe.truncate(6);
+        sprites.load(http, &panel.sprites, &panel.equipe).await;
+        Some(
+            panel
+                .equipe
+                .into_iter()
+                .map(|pokemon| {
+                    let image = sprites.images.get(&pokemon.national).cloned().flatten();
+                    (pokemon, image)
+                })
+                .collect::<Vec<_>>(),
+        )
+    } else {
+        None
+    };
     let _ = window.upgrade_in_event_loop(move |window| {
-        if let Some(sprites) = sprites {
-            let images: Vec<_> = sprites.into_iter().map(Image::from_rgba8).collect();
-            window.set_nuzlocke_sprites(ModelRc::from(Rc::new(VecModel::from(images))));
+        if let Some(team) = team {
+            let members: Vec<_> = team
+                .into_iter()
+                .map(|(pokemon, image)| NuzlockeMember {
+                    sprite: image.map(Image::from_rgba8).unwrap_or_default(),
+                    name: if pokemon.surnom.is_empty() {
+                        pokemon.nom
+                    } else {
+                        pokemon.surnom
+                    }
+                    .into(),
+                    level: pokemon.niveau.unwrap_or(0),
+                    ability: pokemon.talent.unwrap_or_default().into(),
+                    hp: pokemon.pv.unwrap_or(-1),
+                    hp_max: pokemon.pv_max.unwrap_or(0),
+                    knocked_out: pokemon.mort,
+                })
+                .collect();
+            window.set_nuzlocke_team(ModelRc::from(Rc::new(VecModel::from(members))));
         }
         window.set_nuzlocke_live(live);
     });

@@ -4,6 +4,76 @@ import { SlotCard, SlotPicture } from "slots.slint";
 import { Button, ScrollView } from "std-widgets.slint";
 export struct PortRow { label: string, device: string }
 export struct LookRow { label: string, value: string }
+export struct NuzlockeMember {
+    sprite: image,
+    name: string,
+    level: int,
+    ability: string,
+    hp: int,
+    hp-max: int,
+    knocked-out: bool,
+}
+
+component NuzlockeCard inherits Rectangle {
+    in property <NuzlockeMember> member;
+    property <bool> has-health: root.member.hp-max > 0 && root.member.hp >= 0 && root.member.hp <= root.member.hp-max;
+    property <color> health-color: root.member.knocked-out || root.member.hp * 3 <= root.member.hp-max ? Theme.danger : Theme.success;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: root.member.knocked-out ? Theme.danger : Theme.border-subtle;
+    background: Theme.surface-raised;
+    clip: true;
+
+    HorizontalLayout {
+        padding: 5px;
+        spacing: 4px;
+        if root.width >= 112px: Image {
+            source: root.member.sprite;
+            width: min(44px, root.width * 0.3);
+            image-fit: contain;
+            image-rendering: pixelated;
+        }
+        VerticalLayout {
+            spacing: 2px;
+            alignment: center;
+            Text {
+                text: root.member.name;
+                font-size: 11px;
+                font-weight: 600;
+                color: Theme.text-strong;
+                overflow: elide;
+            }
+            if root.height >= 62px && (root.member.level > 0 || root.member.ability != ""): Text {
+                text: (root.member.level > 0 ? @tr("Lv. {}", root.member.level) : "")
+                    + (root.member.level > 0 && root.member.ability != "" ? " · " : "")
+                    + root.member.ability;
+                font-size: 10px;
+                color: Theme.text-secondary;
+                overflow: elide;
+            }
+            Text {
+                text: (root.has-health ? @tr("HP {}/{}", root.member.hp, root.member.hp-max) : @tr("HP unavailable"))
+                    + (root.member.knocked-out ? " · K.O." : "");
+                font-size: 11px;
+                color: root.member.knocked-out ? Theme.danger : Theme.text-strong;
+                overflow: elide;
+            }
+            if root.has-health && root.height >= 44px: Rectangle {
+                height: 4px;
+                border-radius: 2px;
+                background: Theme.border-subtle;
+                Rectangle {
+                    x: 0px;
+                    y: 0px;
+                    height: parent.height;
+                    width: parent.width * root.member.hp / max(1, root.member.hp-max);
+                    border-radius: 2px;
+                    background: root.health-color;
+                }
+            }
+        }
+    }
+}
 
 component KeyCap inherits Rectangle {
     in property <string> text;
@@ -534,7 +604,7 @@ export component GameWindow inherits Window {
     callback open-controllers();
     callback quit();
     in property <image> frame;
-    in property <[image]> nuzlocke-sprites;
+    in property <[NuzlockeMember]> nuzlocke-team;
     in property <bool> nuzlocke-live;
     in property <float> aspect: 4 / 3;
     in property <string> status;
@@ -619,7 +689,7 @@ export component GameWindow inherits Window {
             y: (parent.height - self.height) / 2;
         }
 
-        if root.aspect == 2 && !root.menu-open && root.nuzlocke-sprites.length > 0: Rectangle {
+        if root.aspect == 2 && !root.menu-open && root.nuzlocke-team.length > 0: Rectangle {
             x: frame.x + 2 * frame.width / 3;
             y: frame.y;
             width: frame.width / 3;
@@ -634,14 +704,12 @@ export component GameWindow inherits Window {
                 font-size: 12px;
                 text: @tr("Live");
             }
-            for sprite[i] in root.nuzlocke-sprites: Image {
-                source: sprite;
-                width: min(parent.width / 3, max(0px, parent.height - 22px) / 2);
-                height: self.width;
-                x: (parent.width - 3 * self.width) / 2 + mod(i, 3) * self.width;
-                y: (parent.height + 22px - 2 * self.height) / 2 + floor(i / 3) * self.height;
-                image-fit: contain;
-                image-rendering: pixelated;
+            for member[i] in root.nuzlocke-team: NuzlockeCard {
+                member: member;
+                width: max(0px, (parent.width - 16px) / 2);
+                height: max(0px, (parent.height - 34px) / 3);
+                x: 6px + mod(i, 2) * (self.width + 4px);
+                y: 22px + floor(i / 2) * (self.height + 4px);
             }
         }
 

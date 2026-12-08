@@ -894,6 +894,18 @@ msgid "{} on GitHub"
 msgstr ""
 
 #: crates/romp-app/ui/game.slint
+msgid "Lv. {}"
+msgstr ""
+
+#: crates/romp-app/ui/game.slint
+msgid "HP {}/{}"
+msgstr ""
+
+#: crates/romp-app/ui/game.slint
+msgid "HP unavailable"
+msgstr ""
+
+#: crates/romp-app/ui/game.slint
 msgid "Paused"
 msgstr ""
 
