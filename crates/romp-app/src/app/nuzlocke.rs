@@ -1,10 +1,10 @@
 use super::Controller;
 use crate::play::RunningGame;
 use crate::romm::client::{Client, Error};
-use crate::{GameWindow, NuzlockeMember};
+use crate::{GameWindow, NuzlockeEncounterRow, NuzlockeMember};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use futures_util::future::join_all;
-use romp_proto::msg::{NuzlockeLayouts, NuzlockeTeam};
+use romp_proto::msg::{NuzlockeEncounter, NuzlockeLayouts, NuzlockeTeam};
 use serde::Deserialize;
 use slint::{Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel, Weak};
 use std::collections::HashMap;
@@ -20,8 +20,18 @@ const SPRITES_URL: &str =
 struct Panel {
     sprites: String,
     equipe: Vec<Pokemon>,
+    rencontre: Option<Encounter>,
     #[serde(default)]
     direct: bool,
+}
+
+#[derive(Deserialize)]
+struct Encounter {
+    espece: String,
+    niveau: Option<i32>,
+    zone: Option<String>,
+    autorisee: Option<bool>,
+    raison: String,
 }
 
 #[derive(Deserialize)]
@@ -79,7 +89,8 @@ impl Controller {
         };
         let (layouts_tx, layouts) = mpsc::channel();
         let (team_tx, mut teams) = watch::channel(None);
-        let Some(window) = running.watch_nuzlocke(layouts, team_tx) else {
+        let (encounter_tx, mut encounters) = tokio::sync::mpsc::unbounded_channel();
+        let Some(window) = running.watch_nuzlocke(layouts, team_tx, encounter_tx) else {
             return;
         };
         let table_client = client.clone();
@@ -91,6 +102,37 @@ impl Controller {
                 let _ = layouts_tx.send(table);
             }
         });
+        let path = format!("/echanges/api/nuzlocke/{rom_id}");
+        let from_save = format!("{path}/panneau");
+        let direct = format!("{path}/direct");
+        let encounter_path = direct.clone();
+        let encounter_client = client.clone();
+        let encounter_window = window.clone();
+        self.shared.rt.spawn(async move {
+            // Process confirmed encounters in order even if the player leaves battle before a reply.
+            while let Some((revision, encounter)) = encounters.recv().await {
+                if let Some(result) =
+                    send_encounter(&encounter_client, &encounter_path, encounter).await
+                {
+                    let _ = encounter_window.upgrade_in_event_loop(move |window| {
+                        if window.get_nuzlocke_encounter_revision() != revision {
+                            return;
+                        }
+                        window.set_nuzlocke_encounter(NuzlockeEncounterRow {
+                            name: result.espece.into(),
+                            level: result.niveau.unwrap_or(0),
+                            zone: result.zone.unwrap_or_default().into(),
+                            verdict: match result.autorisee {
+                                Some(true) => 1,
+                                Some(false) => -1,
+                                None => 0,
+                            },
+                            reason: result.raison.into(),
+                        });
+                    });
+                }
+            }
+        });
         self.shared.rt.spawn(async move {
             // The public sprite host has its own client, without the RomM player's token.
             let Ok(http) = reqwest::Client::builder()
@@ -99,9 +141,6 @@ impl Controller {
             else {
                 return;
             };
-            let path = format!("/echanges/api/nuzlocke/{rom_id}");
-            let from_save = format!("{path}/panneau");
-            let direct = format!("{path}/direct");
             let mut sprites = SpriteCache::default();
             let panel = client.get_json(&from_save, &[]).await.ok().flatten();
             show_panel(&http, &window, &mut sprites, panel).await;
@@ -121,13 +160,51 @@ impl Controller {
     }
 }
 
+fn team_body(team: &NuzlockeTeam) -> serde_json::Value {
+    serde_json::json!({ "code": team.code, "equipe": STANDARD.encode(&team.bytes) })
+}
+
+async fn send_encounter(
+    client: &Client,
+    path: &str,
+    encounter: NuzlockeEncounter,
+) -> Option<Encounter> {
+    let mut body = team_body(&encounter.team);
+    body["combat"] = serde_json::json!({
+        "adversaire": STANDARD.encode(encounter.opponent),
+        "carte": encounter.map,
+        "carte_parent": encounter.parent_map,
+    });
+    for attempt in 0..3 {
+        let request = client
+            .request(reqwest::Method::POST, path)
+            .timeout(Duration::from_secs(8))
+            .json(&body);
+        match client.send(request).await {
+            Ok(response) => {
+                return response
+                    .json::<Option<Panel>>()
+                    .await
+                    .ok()
+                    .flatten()?
+                    .rencontre
+            }
+            Err(Error::Unreachable | Error::Status(429 | 500..=599)) if attempt < 2 => {
+                tokio::time::sleep(Duration::from_secs(2)).await;
+            }
+            Err(_) => return None,
+        }
+    }
+    None
+}
+
 async fn send_team(
     client: &Client,
     path: &str,
     team: &NuzlockeTeam,
     teams: &watch::Receiver<Option<NuzlockeTeam>>,
 ) -> Option<Panel> {
-    let body = serde_json::json!({ "code": team.code, "equipe": STANDARD.encode(&team.bytes) });
+    let body = team_body(team);
     loop {
         let request = client.request(reqwest::Method::POST, path).json(&body);
         match client.send(request).await {

@@ -906,6 +906,22 @@ msgid "HP unavailable"
 msgstr ""
 
 #: crates/romp-app/ui/game.slint
+msgid "Unknown area"
+msgstr ""
+
+#: crates/romp-app/ui/game.slint
+msgid "Capture allowed"
+msgstr ""
+
+#: crates/romp-app/ui/game.slint
+msgid "Capture not allowed"
+msgstr ""
+
+#: crates/romp-app/ui/game.slint
+msgid "Check encounter"
+msgstr ""
+
+#: crates/romp-app/ui/game.slint
 msgid "Paused"
 msgstr ""
 

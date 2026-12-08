@@ -89,12 +89,26 @@ pub struct NuzlockeLayout {
     pub battle_team: Option<u32>,
     #[serde(rename = "adversaire")]
     pub opponent: Option<u32>,
+    #[serde(rename = "dresseur_adverse")]
+    pub opponent_trainer: Option<u32>,
+    #[serde(rename = "carte")]
+    pub map: Option<u32>,
+    #[serde(rename = "carte_parent")]
+    pub parent_map: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NuzlockeTeam {
     pub code: String,
     pub bytes: Vec<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NuzlockeEncounter {
+    pub team: NuzlockeTeam,
+    pub opponent: Vec<u8>,
+    pub map: u16,
+    pub parent_map: u16,
 }
 
 /// One achievement as a list shows it.
@@ -222,4 +236,5 @@ pub enum RunnerMsg {
         percent: u8,
     },
     NuzlockeTeam(Option<NuzlockeTeam>),
+    NuzlockeEncounter(Option<NuzlockeEncounter>),
 }

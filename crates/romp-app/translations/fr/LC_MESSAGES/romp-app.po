@@ -855,6 +855,22 @@ msgid "HP unavailable"
 msgstr "PV indisponibles"
 
 #: crates/romp-app/ui/game.slint
+msgid "Unknown area"
+msgstr "Zone inconnue"
+
+#: crates/romp-app/ui/game.slint
+msgid "Capture allowed"
+msgstr "Capture autorisée"
+
+#: crates/romp-app/ui/game.slint
+msgid "Capture not allowed"
+msgstr "Capture interdite"
+
+#: crates/romp-app/ui/game.slint
+msgid "Check encounter"
+msgstr "Rencontre à vérifier"
+
+#: crates/romp-app/ui/game.slint
 msgid "Paused"
 msgstr "En pause"
 

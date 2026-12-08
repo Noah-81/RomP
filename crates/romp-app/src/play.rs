@@ -11,7 +11,9 @@ use crate::session::{Session, SessionConfig, SessionEvent};
 use crate::GameWindow;
 use crate::{LookRow, PortRow};
 use anyhow::Context;
-use romp_proto::msg::{AppMsg, NuzlockeLayouts, NuzlockeTeam, RunnerMsg, FAST_FORWARD_UNLIMITED};
+use romp_proto::msg::{
+    AppMsg, NuzlockeEncounter, NuzlockeLayouts, NuzlockeTeam, RunnerMsg, FAST_FORWARD_UNLIMITED,
+};
 use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer, Timer, TimerMode};
 use slint::{ModelRc, VecModel};
 use std::cell::{Cell, RefCell};
@@ -96,6 +98,7 @@ pub struct CoreGame {
 struct Nuzlocke {
     layouts: Option<mpsc::Receiver<NuzlockeLayouts>>,
     team: watch::Sender<Option<NuzlockeTeam>>,
+    encounters: tokio::sync::mpsc::UnboundedSender<(i32, NuzlockeEncounter)>,
 }
 
 pub enum RunningGame {
@@ -108,6 +111,7 @@ impl RunningGame {
         &self,
         layouts: mpsc::Receiver<NuzlockeLayouts>,
         team: watch::Sender<Option<NuzlockeTeam>>,
+        encounters: tokio::sync::mpsc::UnboundedSender<(i32, NuzlockeEncounter)>,
     ) -> Option<slint::Weak<GameWindow>> {
         let Self::Core(core) = self else {
             return None;
@@ -115,6 +119,7 @@ impl RunningGame {
         *core.game.nuzlocke.borrow_mut() = Some(Nuzlocke {
             layouts: Some(layouts),
             team,
+            encounters,
         });
         Some(core.game.primary().as_weak())
     }
@@ -1728,6 +1733,17 @@ pub fn launch(
             game.screenshot_saved();
             game.show_achievements(std::time::Instant::now());
             for event in events {
+                if let SessionEvent::Runner(RunnerMsg::NuzlockeEncounter(encounter)) = event {
+                    if let Some(nuzlocke) = game.nuzlocke.borrow().as_ref() {
+                        let revision = ui.get_nuzlocke_encounter_revision().wrapping_add(1);
+                        ui.set_nuzlocke_encounter_revision(revision);
+                        ui.set_nuzlocke_encounter(Default::default());
+                        if let Some(encounter) = encounter {
+                            let _ = nuzlocke.encounters.send((revision, encounter));
+                        }
+                    }
+                    continue;
+                }
                 if let SessionEvent::Runner(RunnerMsg::NuzlockeTeam(team)) = event {
                     if let Some(nuzlocke) = game.nuzlocke.borrow().as_ref() {
                         let _ = nuzlocke.team.send(team);

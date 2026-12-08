@@ -14,10 +14,57 @@ export struct NuzlockeMember {
     knocked-out: bool,
 }
 
+export struct NuzlockeEncounterRow {
+    name: string,
+    level: int,
+    zone: string,
+    verdict: int,
+    reason: string,
+}
+
+component NuzlockeEncounterCard inherits Rectangle {
+    in property <NuzlockeEncounterRow> encounter;
+    property <color> verdict-color: root.encounter.verdict > 0 ? Theme.success :
+        root.encounter.verdict < 0 ? Theme.danger : Theme.text-secondary;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: root.verdict-color;
+    background: Theme.surface-raised;
+    clip: true;
+
+    VerticalLayout {
+        padding: 5px;
+        alignment: center;
+        Text {
+            text: root.encounter.name
+                + (root.encounter.level > 0 ? " " + @tr("Lv. {}", root.encounter.level) : "")
+                + " · " + (root.encounter.zone != "" ? root.encounter.zone : @tr("Unknown area"));
+            color: Theme.text-strong;
+            font-size: 11px;
+            font-weight: 600;
+            overflow: elide;
+        }
+        Text {
+            text: root.encounter.verdict > 0 ? @tr("Capture allowed") :
+                root.encounter.verdict < 0 ? @tr("Capture not allowed") : @tr("Check encounter");
+            color: root.verdict-color;
+            font-size: 11px;
+            overflow: elide;
+        }
+        if root.encounter.reason != "": Text {
+            text: root.encounter.reason;
+            color: Theme.text-secondary;
+            font-size: 10px;
+            overflow: elide;
+        }
+    }
+}
+
 component NuzlockeCard inherits Rectangle {
     in property <NuzlockeMember> member;
     property <bool> has-health: root.member.hp-max > 0 && root.member.hp >= 0 && root.member.hp <= root.member.hp-max;
     property <color> health-color: root.member.knocked-out || root.member.hp * 3 <= root.member.hp-max ? Theme.danger : Theme.success;
+    property <bool> compact: root.height < 62px;
     border-radius: 6px;
     border-width: 1px;
     border-color: root.member.knocked-out ? Theme.danger : Theme.border-subtle;
@@ -25,7 +72,7 @@ component NuzlockeCard inherits Rectangle {
     clip: true;
 
     HorizontalLayout {
-        padding: 5px;
+        padding: root.compact ? 2px : 5px;
         spacing: 4px;
         if root.width >= 112px: Image {
             source: root.member.sprite;
@@ -34,27 +81,27 @@ component NuzlockeCard inherits Rectangle {
             image-rendering: pixelated;
         }
         VerticalLayout {
-            spacing: 2px;
+            spacing: root.compact ? 1px : 2px;
             alignment: center;
             Text {
                 text: root.member.name;
-                font-size: 11px;
+                font-size: root.compact ? 10px : 11px;
                 font-weight: 600;
                 color: Theme.text-strong;
                 overflow: elide;
             }
-            if root.height >= 62px && (root.member.level > 0 || root.member.ability != ""): Text {
+            if root.height >= 48px && (root.member.level > 0 || root.member.ability != ""): Text {
                 text: (root.member.level > 0 ? @tr("Lv. {}", root.member.level) : "")
                     + (root.member.level > 0 && root.member.ability != "" ? " · " : "")
                     + root.member.ability;
-                font-size: 10px;
+                font-size: root.compact ? 9px : 10px;
                 color: Theme.text-secondary;
                 overflow: elide;
             }
             Text {
                 text: (root.has-health ? @tr("HP {}/{}", root.member.hp, root.member.hp-max) : @tr("HP unavailable"))
                     + (root.member.knocked-out ? " · K.O." : "");
-                font-size: 11px;
+                font-size: root.compact ? 10px : 11px;
                 color: root.member.knocked-out ? Theme.danger : Theme.text-strong;
                 overflow: elide;
             }
@@ -606,6 +653,8 @@ export component GameWindow inherits Window {
     in property <image> frame;
     in property <[NuzlockeMember]> nuzlocke-team;
     in property <bool> nuzlocke-live;
+    in property <NuzlockeEncounterRow> nuzlocke-encounter;
+    in property <int> nuzlocke-encounter-revision;
     in property <float> aspect: 4 / 3;
     in property <string> status;
     in property <string> look-label;
@@ -689,7 +738,10 @@ export component GameWindow inherits Window {
             y: (parent.height - self.height) / 2;
         }
 
-        if root.aspect == 2 && !root.menu-open && root.nuzlocke-team.length > 0: Rectangle {
+        if root.aspect == 2 && !root.menu-open
+            && (root.nuzlocke-team.length > 0 || root.nuzlocke-encounter.name != ""): nuzlocke-panel := Rectangle {
+            property <length> encounter-height: root.nuzlocke-encounter.name == "" ? 0px : 54px;
+            property <int> team-rows: max(1, ceil(root.nuzlocke-team.length / 2));
             x: frame.x + 2 * frame.width / 3;
             y: frame.y;
             width: frame.width / 3;
@@ -704,12 +756,19 @@ export component GameWindow inherits Window {
                 font-size: 12px;
                 text: @tr("Live");
             }
+            if nuzlocke-panel.encounter-height > 0px: NuzlockeEncounterCard {
+                x: 6px;
+                y: 22px;
+                width: max(0px, parent.width - 12px);
+                height: parent.encounter-height - 4px;
+                encounter: root.nuzlocke-encounter;
+            }
             for member[i] in root.nuzlocke-team: NuzlockeCard {
                 member: member;
                 width: max(0px, (parent.width - 16px) / 2);
-                height: max(0px, (parent.height - 34px) / 3);
+                height: min(70px, max(0px, (parent.height - 22px - parent.encounter-height) / parent.team-rows - 4px));
                 x: 6px + mod(i, 2) * (self.width + 4px);
-                y: 22px + floor(i / 2) * (self.height + 4px);
+                y: 22px + parent.encounter-height + floor(i / 2) * (self.height + 4px);
             }
         }
 

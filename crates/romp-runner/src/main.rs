@@ -446,7 +446,8 @@ fn run(args: &Args, frontend: &mut Frontend, link: &Link) -> anyhow::Result<()> 
                     }
                 }
                 AppMsg::WatchNuzlocke(layouts) => {
-                    if args.core.file_stem().and_then(|s| s.to_str()) == Some("melondsds_libretro") {
+                    if args.core.file_stem().and_then(|s| s.to_str()) == Some("melondsds_libretro")
+                    {
                         nuzlocke = nuzlocke::Watch::new(&rom, layouts);
                     }
                 }
@@ -563,10 +564,16 @@ fn run(args: &Args, frontend: &mut Frontend, link: &Link) -> anyhow::Result<()> 
                 link.send(&RunnerMsg::SramWritten);
             }
             if let Some(watch) = &mut nuzlocke {
-                if watch.due(Instant::now()) {
+                let team_due = watch.due(Instant::now());
+                let encounter_due = watch.encounter_due();
+                if team_due || encounter_due {
                     // This view stays on the emulation thread, between calls into the core.
                     let ram = unsafe { core.memory_region(lr::RETRO_MEMORY_SYSTEM_RAM, frontend) };
-                    if let Some(message) = watch.update(ram.unwrap_or_default()) {
+                    for message in watch
+                        .update(ram.unwrap_or_default(), team_due, encounter_due)
+                        .into_iter()
+                        .flatten()
+                    {
                         link.send(&message);
                     }
                 }
