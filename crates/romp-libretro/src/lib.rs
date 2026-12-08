@@ -610,6 +610,14 @@ pub fn set_memory_map_hook(hook: Option<MemoryMapHook>) {
     *MEMORY_MAP_HOOK.lock().unwrap() = hook;
 }
 
+static FAST_FORWARDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// What the core hears when it asks whether the game is fast-forwarding, so it can skip work
+/// nobody sees, such as frames that won't be shown.
+pub fn set_fast_forwarding(on: bool) {
+    FAST_FORWARDING.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
 static ROTATION: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 pub fn rotation() -> u32 {
@@ -981,7 +989,9 @@ unsafe extern "C" fn env_trampoline(cmd: c_uint, data: *mut c_void) -> bool {
             if data.is_null() {
                 return false;
             }
-            unsafe { *(data as *mut bool) = false };
+            unsafe {
+                *(data as *mut bool) = FAST_FORWARDING.load(std::sync::atomic::Ordering::Relaxed)
+            };
             true
         }
         sys::RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE => {

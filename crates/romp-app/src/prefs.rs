@@ -1,7 +1,12 @@
 use crate::achievements::popups;
+use romp_proto::msg::FAST_FORWARD_UNLIMITED;
 use serde::{Deserialize, Serialize};
 
 pub const UI_SCALES: [u8; 3] = [100, 150, 200];
+
+/// The fast-forward speeds Settings offers, as `AppMsg::FastForward` takes them.
+pub const FAST_FORWARD_SPEEDS: [u8; 6] = [2, 3, 4, 5, 8, FAST_FORWARD_UNLIMITED];
+const DEFAULT_FAST_FORWARD: u8 = 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -11,6 +16,8 @@ pub struct Preferences {
     pub fullscreen: bool,
     pub volume: u8,
     pub ui_scale: u8,
+    /// How fast the fast-forward key plays games: an index into `FAST_FORWARD_SPEEDS`.
+    pub fast_forward: u8,
     /// How much RetroAchievements shows over games: an index into `popups::LEVELS`.
     pub achievement_popups: u8,
     /// Where it shows it: an index into `popups::CORNERS`.
@@ -34,6 +41,7 @@ impl Default for Preferences {
             fullscreen: false,
             volume: 100,
             ui_scale: 100,
+            fast_forward: DEFAULT_FAST_FORWARD,
             achievement_popups: 1,
             achievement_corner: 0,
             language: 0,
@@ -54,6 +62,9 @@ impl Preferences {
         if !UI_SCALES.contains(&prefs.ui_scale) {
             prefs.ui_scale = 100;
         }
+        if usize::from(prefs.fast_forward) >= FAST_FORWARD_SPEEDS.len() {
+            prefs.fast_forward = DEFAULT_FAST_FORWARD;
+        }
         let last = |list: &[&str]| (list.len() - 1) as u8;
         prefs.achievement_popups = prefs.achievement_popups.min(last(&popups::LEVELS));
         prefs.achievement_corner = prefs.achievement_corner.min(last(&popups::CORNERS));
@@ -73,6 +84,13 @@ impl Preferences {
             2 => ColorScheme::Dark,
             _ => ColorScheme::Unknown,
         }
+    }
+
+    pub fn fast_forward_speed(self) -> u8 {
+        FAST_FORWARD_SPEEDS
+            .get(usize::from(self.fast_forward))
+            .copied()
+            .unwrap_or(FAST_FORWARD_SPEEDS[usize::from(DEFAULT_FAST_FORWARD)])
     }
 
     pub fn scale_factor(self) -> f32 {
@@ -120,6 +138,15 @@ mod tests {
             Preferences::default()
         );
         assert!(Preferences::from_json(Some(r#"{"volume": 250}"#)).volume <= 100);
+    }
+
+    #[test]
+    fn fast_forward_speed_is_one_of_the_offered_ones() {
+        assert_eq!(Preferences::default().fast_forward_speed(), 3);
+        let unlimited = Preferences::from_json(Some(r#"{"fast_forward": 5}"#));
+        assert_eq!(unlimited.fast_forward_speed(), FAST_FORWARD_UNLIMITED);
+        let unknown = Preferences::from_json(Some(r#"{"fast_forward": 42}"#));
+        assert_eq!(unknown.fast_forward_speed(), 3);
     }
 
     #[test]

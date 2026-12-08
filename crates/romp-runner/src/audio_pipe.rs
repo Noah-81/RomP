@@ -16,6 +16,8 @@ pub struct AudioPipe {
     rate: RateControl,
     volume: u8,
     frames: u64,
+    /// Throws the sound away instead of playing it, while the game runs faster than normal.
+    discard: bool,
 }
 
 impl Default for AudioPipe {
@@ -28,6 +30,7 @@ impl Default for AudioPipe {
             rate: RateControl::default(),
             volume: 100,
             frames: 0,
+            discard: false,
         }
     }
 }
@@ -60,6 +63,12 @@ impl AudioPipe {
         self.volume = volume;
     }
 
+    /// While on, sound is counted but dropped: queued, it would hold a fast-forwarding game back
+    /// to normal speed, and played faster it only crackles.
+    pub fn set_discard(&mut self, discard: bool) {
+        self.discard = discard;
+    }
+
     pub fn take_frames(&mut self) -> u64 {
         std::mem::take(&mut self.frames)
     }
@@ -82,7 +91,7 @@ pub fn push(audio: &SharedAudio, samples: &[i16]) -> usize {
     let prepared = {
         let mut pipe = audio.lock();
         pipe.frames += frames as u64;
-        if pipe.producer.is_none() {
+        if pipe.producer.is_none() || pipe.discard {
             return frames;
         }
         let ratio = {
@@ -203,5 +212,16 @@ mod tests {
         let mut out = [0i16; 2];
         consumer.pop_slice(&mut out);
         assert_eq!(out, [500, -500]);
+    }
+
+    #[test]
+    fn discarded_samples_are_counted_but_never_queued() {
+        let (producer, consumer) = ring(64);
+        let audio: SharedAudio = Arc::default();
+        audio.lock().set_producer(producer);
+        audio.lock().set_discard(true);
+        assert_eq!(push(&audio, &[1000, -1000, 1000, -1000]), 2);
+        assert_eq!(consumer.occupied_len(), 0);
+        assert_eq!(audio.lock().take_frames(), 2);
     }
 }

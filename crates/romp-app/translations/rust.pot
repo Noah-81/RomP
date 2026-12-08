@@ -1411,6 +1411,10 @@ msgid "Screenshot"
 msgstr ""
 
 #: crates/romp-app/src/mapping.rs
+msgid "Fast-forward"
+msgstr ""
+
+#: crates/romp-app/src/mapping.rs
 msgid "Not set"
 msgstr ""
 
@@ -1500,6 +1504,18 @@ msgstr ""
 
 #: crates/romp-app/src/play.rs
 msgid "Mouse captured. Press {key} to release it."
+msgstr ""
+
+#: crates/romp-app/src/play.rs
+msgid "Normal speed"
+msgstr ""
+
+#: crates/romp-app/src/play.rs
+msgid "Fast-forward, as fast as possible"
+msgstr ""
+
+#: crates/romp-app/src/play.rs
+msgid "Fast-forward {speed}×"
 msgstr ""
 
 #: crates/romp-app/src/play.rs

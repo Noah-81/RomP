@@ -2379,6 +2379,7 @@ component SettingsPage inherits FocusScope {
     in-out property <bool> check-updates;
     in-out property <bool> accept-installs;
     in-out property <float> volume;
+    in-out property <int> fast-forward;
     in-out property <int> ui-scale;
     in property <[string]> languages;
     in-out property <int> language;
@@ -2477,6 +2478,17 @@ component SettingsPage inherits FocusScope {
                                     maximum: 100;
                                     value <=> root.volume;
                                     changed => { root.prefs-changed(); }
+                                }
+                            }
+                            SettingRow {
+                                divider: true;
+                                label: @tr("Fast-forward speed");
+                                detail: @tr("How fast the fast-forward key plays games.");
+                                ComboBox {
+                                    width: 120px;
+                                    model: ["2×", "3×", "4×", "5×", "8×", @tr("Unlimited")];
+                                    current-index <=> root.fast-forward;
+                                    selected => { root.prefs-changed(); }
                                 }
                             }
                             SettingRow {
@@ -3472,6 +3484,7 @@ export component AppWindow inherits Window {
     in-out property <bool> pref-check-updates;
     in-out property <bool> pref-accept-installs;
     in-out property <float> pref-volume;
+    in-out property <int> pref-fast-forward;
     in-out property <int> pref-achievement-popups;
     in-out property <int> pref-achievement-corner;
     in property <[string]> pref-popup-levels;
@@ -3905,6 +3918,7 @@ export component AppWindow inherits Window {
             check-updates <=> root.pref-check-updates;
             accept-installs <=> root.pref-accept-installs;
             volume <=> root.pref-volume;
+            fast-forward <=> root.pref-fast-forward;
             ui-scale <=> root.pref-ui-scale;
             languages: root.pref-languages;
             language <=> root.pref-language;

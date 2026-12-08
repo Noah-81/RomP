@@ -28,6 +28,7 @@ pub enum KeyAction {
     TogglePause,
     ToggleFullscreen,
     Screenshot,
+    ToggleFastForward,
 }
 
 pub const SLOTS: u8 = 4;
@@ -48,6 +49,7 @@ pub fn map_key(text: &str, mods: Mods, mappings: &Mappings) -> Option<KeyAction>
         Some(Hotkey::Fullscreen) => KeyAction::ToggleFullscreen,
         Some(Hotkey::Screenshot) => KeyAction::Screenshot,
         Some(Hotkey::Pause) => KeyAction::TogglePause,
+        Some(Hotkey::FastForward) => KeyAction::ToggleFastForward,
         None => KeyAction::Button(mappings.button_for_key(text)?),
     };
     Some(action)
@@ -129,6 +131,7 @@ pub enum Command {
     Send(AppMsg),
     Menu,
     TogglePause,
+    ToggleFastForward,
     ToggleFullscreen,
     Screenshot,
     SlotChanged(u8),
@@ -185,6 +188,7 @@ impl Controls {
             }
             KeyAction::Menu => vec![Command::Menu],
             KeyAction::TogglePause => vec![Command::TogglePause],
+            KeyAction::ToggleFastForward => vec![Command::ToggleFastForward],
             KeyAction::ToggleFullscreen => vec![Command::ToggleFullscreen],
             KeyAction::Screenshot => vec![Command::Screenshot],
         };
@@ -341,6 +345,10 @@ mod tests {
         assert_eq!(
             map_key("P", Mods::default(), &m()),
             Some(KeyAction::TogglePause)
+        );
+        assert_eq!(
+            map_key(&key(Key::Space), Mods::default(), &m()),
+            Some(KeyAction::ToggleFastForward)
         );
     }
 

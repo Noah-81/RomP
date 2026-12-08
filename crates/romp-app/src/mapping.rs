@@ -112,10 +112,11 @@ pub enum Hotkey {
     NextSlot,
     Fullscreen,
     Screenshot,
+    FastForward,
 }
 
 /// Each hotkey with the name it is saved under and the label people see.
-pub const HOTKEYS: [(Hotkey, &str, &str); 6] = [
+pub const HOTKEYS: [(Hotkey, &str, &str); 7] = [
     (Hotkey::Pause, "pause", gettext_noop!("Pause")),
     (Hotkey::SaveState, "save", gettext_noop!("Save state")),
     (Hotkey::LoadState, "load", gettext_noop!("Load state")),
@@ -133,6 +134,11 @@ pub const HOTKEYS: [(Hotkey, &str, &str); 6] = [
         Hotkey::Screenshot,
         "screenshot",
         gettext_noop!("Screenshot"),
+    ),
+    (
+        Hotkey::FastForward,
+        "fast_forward",
+        gettext_noop!("Fast-forward"),
     ),
 ];
 
@@ -155,6 +161,7 @@ pub fn default_hotkey(hotkey: Hotkey) -> String {
         Hotkey::NextSlot => key_char(Key::F6),
         Hotkey::Fullscreen => key_char(Key::F11),
         Hotkey::Screenshot => key_char(Key::F12),
+        Hotkey::FastForward => key_char(Key::Space),
     }
 }
 

@@ -2,7 +2,7 @@ use anyhow::Context;
 use clap::Parser;
 use romp_libretro as lr;
 use romp_proto::frame::{self, FrameWriter, SrcFormat};
-use romp_proto::msg::{AppMsg, RunnerMsg};
+use romp_proto::msg::{AppMsg, RunnerMsg, FAST_FORWARD_UNLIMITED};
 use romp_runner::achievements::Achievements;
 use romp_runner::frontend::Frontend;
 use romp_runner::ipc::Link;
@@ -335,6 +335,9 @@ fn run(args: &Args, frontend: &mut Frontend, link: &Link) -> anyhow::Result<()> 
     let frame_duration = Duration::from_secs_f64(1.0 / av.timing.fps.max(1.0));
     let mut next_frame_at = Instant::now();
     let mut paused = false;
+    // 0 at normal speed, otherwise how many times faster the game runs (`AppMsg::FastForward`).
+    let mut speed: u8 = 0;
+    let mut last_shown = Instant::now();
     let mut stop_requested = false;
     let mut vulkan_failure = None;
     let mut frames_shown: u64 = 0;
@@ -352,6 +355,16 @@ fn run(args: &Args, frontend: &mut Frontend, link: &Link) -> anyhow::Result<()> 
                         frontend.audio.lock().refill();
                     }
                     paused = p;
+                }
+                AppMsg::FastForward(s) => {
+                    let mut audio = frontend.audio.lock();
+                    audio.set_discard(s != 0);
+                    if speed != 0 && s == 0 {
+                        audio.refill();
+                    }
+                    drop(audio);
+                    speed = s;
+                    lr::set_fast_forwarding(s != 0);
                 }
                 AppMsg::Volume(v) => {
                     volume = v;
@@ -468,6 +481,14 @@ fn run(args: &Args, frontend: &mut Frontend, link: &Link) -> anyhow::Result<()> 
                 frontend.video_dirty = false;
                 frontend.hw_frame_dirty = false;
             }
+            // Fast-forwarding, a screen only shows about one frame per normal frame time: handing over
+            // (and for GPU cores, reading back) every one of them would only slow the game down.
+            if speed != 0 && last_shown.elapsed() < frame_duration {
+                frontend.video_dirty = false;
+                frontend.hw_frame_dirty = false;
+            } else if frontend.video_dirty || frontend.hw_frame_dirty {
+                last_shown = Instant::now();
+            }
             let readback_started = Instant::now();
             if frontend.hw_frame_dirty {
                 frontend.hw_frame_dirty = false;
@@ -546,7 +567,12 @@ fn run(args: &Args, frontend: &mut Frontend, link: &Link) -> anyhow::Result<()> 
         if frontend.shutdown {
             break;
         }
-        next_frame_at += frame_duration;
+        next_frame_at += match speed {
+            _ if paused => frame_duration,
+            0 => frame_duration,
+            FAST_FORWARD_UNLIMITED => Duration::ZERO,
+            n => frame_duration / u32::from(n),
+        };
         let now = Instant::now();
         if next_frame_at + frame_duration * 4 < now {
             next_frame_at = now;

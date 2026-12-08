@@ -10,7 +10,7 @@ use crate::session::{Session, SessionConfig, SessionEvent};
 use crate::GameWindow;
 use crate::{LookRow, PortRow};
 use anyhow::Context;
-use romp_proto::msg::{AppMsg, RunnerMsg};
+use romp_proto::msg::{AppMsg, RunnerMsg, FAST_FORWARD_UNLIMITED};
 use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer, Timer, TimerMode};
 use slint::{ModelRc, VecModel};
 use std::cell::{Cell, RefCell};
@@ -246,6 +246,8 @@ struct Game {
     look_focus: Cell<i32>,
     controls: RefCell<Controls>,
     paused: Cell<bool>,
+    fast_forward: Cell<bool>,
+    fast_forward_speed: Cell<u8>,
     menu_open: Cell<bool>,
     focus_paused: Cell<bool>,
     pause_unfocused: Cell<bool>,
@@ -429,6 +431,7 @@ impl Game {
                 Command::Send(msg) => self.send(&msg),
                 Command::Menu => self.toggle_menu(),
                 Command::TogglePause => self.set_paused(!self.paused.get()),
+                Command::ToggleFastForward => self.set_fast_forward(!self.fast_forward.get()),
                 Command::ToggleFullscreen => self.toggle_fullscreen(),
                 Command::Screenshot => self.screenshot_wanted.set(true),
                 Command::SlotChanged(slot) => self.show_slot(slot),
@@ -519,6 +522,18 @@ impl Game {
         for window in &self.windows {
             window.set_paused(paused);
         }
+    }
+
+    fn set_fast_forward(&self, on: bool) {
+        self.fast_forward.set(on);
+        let speed = self.fast_forward_speed.get();
+        self.send(&AppMsg::FastForward(if on { speed } else { 0 }));
+        let text = match (on, speed) {
+            (false, _) => tr!("Normal speed"),
+            (true, FAST_FORWARD_UNLIMITED) => tr!("Fast-forward, as fast as possible"),
+            (true, speed) => tr!("Fast-forward {speed}×", speed),
+        };
+        flash(self.primary(), text);
     }
 
     /// The menu key closes an open list first, then the menu.
@@ -1348,6 +1363,10 @@ impl Game {
         self.popups.set(prefs.achievement_popups);
         self.corner.set(prefs.achievement_corner);
         self.apply_popups();
+        self.fast_forward_speed.set(prefs.fast_forward_speed());
+        if self.fast_forward.get() {
+            self.send(&AppMsg::FastForward(prefs.fast_forward_speed()));
+        }
         self.volume.set(prefs.volume);
         for window in &self.windows {
             window.set_volume(i32::from(prefs.volume));
@@ -1458,6 +1477,8 @@ pub fn launch(
             windows,
             controls: RefCell::new(Controls::default()),
             paused: Cell::new(false),
+            fast_forward: Cell::new(false),
+            fast_forward_speed: Cell::new(opts.prefs.fast_forward_speed()),
             menu_open: Cell::new(false),
             focus_paused: Cell::new(false),
             pause_unfocused: Cell::new(opts.prefs.pause_unfocused),

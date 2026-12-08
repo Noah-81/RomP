@@ -474,6 +474,18 @@ msgid "Game volume"
 msgstr ""
 
 #: crates/romp-app/ui/app.slint
+msgid "Fast-forward speed"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+msgid "How fast the fast-forward key plays games."
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+msgid "Unlimited"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
 msgid "Interface size"
 msgstr ""
 

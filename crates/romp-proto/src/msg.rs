@@ -1,5 +1,8 @@
 use serde::{Deserialize, Serialize};
 
+/// The `AppMsg::FastForward` speed that runs the game as fast as the computer allows.
+pub const FAST_FORWARD_UNLIMITED: u8 = u8::MAX;
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PadState {
     pub buttons: u16,
@@ -33,6 +36,9 @@ pub enum AppMsg {
         down: bool,
     },
     Pause(bool),
+    /// Plays the game faster than normal: 0 for normal speed, n for n times normal speed, and
+    /// `FAST_FORWARD_UNLIMITED` for as fast as the computer allows.
+    FastForward(u8),
     Volume(u8),
     SaveSlot(u8),
     LoadSlot(u8),

@@ -114,6 +114,7 @@ impl Controller {
         ui.set_pref_languages(ModelRc::new(VecModel::from(languages)));
         ui.set_pref_language(i32::from(prefs.language));
         ui.set_pref_appearance(i32::from(prefs.appearance));
+        ui.set_pref_fast_forward(i32::from(prefs.fast_forward));
         ui.set_pref_ui_scale(
             UI_SCALES
                 .iter()
@@ -146,6 +147,10 @@ impl Controller {
                 .get(ui.get_pref_ui_scale() as usize)
                 .copied()
                 .unwrap_or(100),
+            fast_forward: u8::try_from(ui.get_pref_fast_forward())
+                .ok()
+                .filter(|i| usize::from(*i) < crate::prefs::FAST_FORWARD_SPEEDS.len())
+                .unwrap_or_default(),
             achievement_popups: index_within(ui.get_pref_achievement_popups(), &popups::LEVELS),
             achievement_corner: index_within(ui.get_pref_achievement_corner(), &popups::CORNERS),
             language: u8::try_from(ui.get_pref_language()).unwrap_or(0),
