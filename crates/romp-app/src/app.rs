@@ -48,6 +48,8 @@ const OFFLINE_RETRY: Duration = Duration::from_secs(60);
 const SAVE_RETRY: Duration = Duration::from_secs(5 * 60);
 const RESTORE_SCROLL_FOR: Duration = Duration::from_secs(3);
 const SORT_KEY: &str = "sort";
+/// The only server whose web app has an Atelier Pokémon page at /echanges/.
+const POKEMON_WORKSHOP_SERVER: &str = "https://romm.hucflix.ovh";
 
 const SCREEN_CONNECT: i32 = 0;
 const SCREEN_PAIRING: i32 = 1;
@@ -412,6 +414,7 @@ impl Controller {
         ui.on_connect(|| with_controller(|c| c.connect()));
         ui.on_copy_link(|| with_controller(|c| c.copy_link()));
         ui.on_open_link(|| with_controller(|c| c.open_link()));
+        ui.on_pokemon_workshop_open(|| with_controller(|c| c.open_pokemon_workshop()));
         ui.on_open_url(|url| {
             if let Err(e) = open::that(url.as_str()) {
                 tracing::warn!("opening {url}: {e}");
@@ -588,6 +591,7 @@ impl Controller {
                     ui.set_server_url(shown.trim_end_matches('/').into());
                     self.check_keychain();
                 }
+                self.update_pokemon_workshop_visible();
             }
         }
     }
@@ -722,6 +726,29 @@ impl Controller {
         }
     }
 
+    /// Whether the paired server is the one with an Atelier Pokémon, so the library shows its button.
+    fn update_pokemon_workshop_visible(&self) {
+        let visible = self.client.borrow().as_ref().is_some_and(|c| {
+            c.base().as_str().trim_end_matches('/') == POKEMON_WORKSHOP_SERVER
+        });
+        if let Some(ui) = self.ui() {
+            ui.set_pokemon_workshop_visible(visible);
+        }
+    }
+
+    /// Opens the Atelier Pokémon of the paired server in the default browser: its /echanges/
+    /// page, with no token or session data, since the browser session signs in itself.
+    fn open_pokemon_workshop(&self) {
+        let url = self
+            .client
+            .borrow()
+            .as_ref()
+            .map(|c| c.url("echanges/").to_string());
+        if let Some(url) = url {
+            let _ = open::that_detached(&url);
+        }
+    }
+
     fn cancel_pairing(&self) {
         let mut pairing = self.pairing.borrow_mut();
         if let Some(task) = pairing.task.take() {
@@ -740,6 +767,7 @@ impl Controller {
             ui.set_server_label(client.base().host_str().unwrap_or_default().into());
         }
         *self.client.borrow_mut() = Some(client.clone());
+        self.update_pokemon_workshop_visible();
         self.channels.set(None);
         self.forget_history();
         self.set_offline(false);
@@ -974,6 +1002,7 @@ impl Controller {
             store.clear_library();
             store.remove("server");
         }
+        self.update_pokemon_workshop_visible();
         self.library.borrow_mut().games.clear();
         self.rebuild_rows();
         self.reload_sidebar();

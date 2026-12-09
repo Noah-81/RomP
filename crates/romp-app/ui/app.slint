@@ -982,6 +982,8 @@ component Library inherits Rectangle {
     in property <bool> needs-pairing;
     in property <string> pair-prompt;
     callback pair-again();
+    in property <bool> pokemon-workshop-visible;
+    callback pokemon-workshop-open();
     in property <bool> filters-active;
     callback clear-filters();
     in property <bool> install-card-shown;
@@ -1329,6 +1331,19 @@ component Library inherits Rectangle {
                                     clear-touch := TouchArea { mouse-cursor: pointer; clicked => { root.clear-filters(); } }
                                 }
                                 Rectangle { horizontal-stretch: 1; }
+                            }
+                        }
+                        if root.pokemon-workshop-visible: VerticalLayout {
+                            alignment: center;
+                            // A narrow window gets the icon only, to leave the search room.
+                            if root.narrow: IconButton {
+                                icon: @image-url("icons/workshop.svg");
+                                tooltip: @tr("Atelier Pokémon");
+                                clicked => { root.pokemon-workshop-open(); }
+                            }
+                            if !root.narrow: Button {
+                                text: @tr("Atelier Pokémon");
+                                clicked => { root.pokemon-workshop-open(); }
                             }
                         }
                         if root.needs-pairing: VerticalLayout {
@@ -3537,6 +3552,8 @@ export component AppWindow inherits Window {
     callback refresh();
     callback surprise-me();
     callback open-game(int);
+    in property <bool> pokemon-workshop-visible;
+    callback pokemon-workshop-open();
 
     in property <string> game-title;
     in property <string> game-category;
@@ -3756,6 +3773,8 @@ export component AppWindow inherits Window {
         refresh => { root.refresh(); }
         surprise-me => { root.surprise-me(); }
         open-game(id) => { root.open-game(id); }
+        pokemon-workshop-visible: root.pokemon-workshop-visible;
+        pokemon-workshop-open => { root.pokemon-workshop-open(); }
         needs-pairing: root.needs-pairing;
         pair-prompt: root.pair-prompt;
         pair-again => { root.pair-again(); }
