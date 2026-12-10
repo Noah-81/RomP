@@ -7,11 +7,17 @@ use futures_util::future::join_all;
 use romp_proto::msg::{NuzlockeEncounter, NuzlockeLayouts, NuzlockeTeam};
 use serde::Deserialize;
 use slint::{Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel, Weak};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::mpsc;
 use std::time::Duration;
 use tokio::sync::watch;
+use tr::tr;
+
+/// How long an in-game Soul Link notice stays on screen.
+const NOTICE_FOR: Duration = Duration::from_secs(5);
+/// How often the Soul Link route is polled while a DS game runs.
+const SOUL_LINK_EVERY: Duration = Duration::from_secs(10);
 
 const SPRITES_URL: &str =
     "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/versions";
@@ -26,6 +32,9 @@ struct Panel {
     /// Absent means the Atelier did not say; `false` marks an unverified team.
     #[serde(default)]
     verifie: Option<bool>,
+    /// Absent on an older server, where the run is then considered started.
+    #[serde(default = "started_by_default")]
+    demarre: bool,
 }
 
 #[derive(Deserialize)]
@@ -40,6 +49,8 @@ struct Encounter {
 #[derive(Deserialize)]
 struct Pokemon {
     national: u16,
+    #[serde(default)]
+    pid: u32,
     nom: String,
     surnom: String,
     niveau: Option<i32>,
@@ -47,6 +58,73 @@ struct Pokemon {
     pv: Option<i32>,
     pv_max: Option<i32>,
     mort: bool,
+}
+
+/// The Soul Link route's answer: whether the run started, and which of my living Pokemon
+/// must be removed because their partner fainted on another member's side.
+#[derive(Deserialize)]
+struct SoulLink {
+    #[serde(default = "started_by_default")]
+    demarre: bool,
+    #[serde(default)]
+    a_retirer: Vec<SoulLinkEntry>,
+}
+
+#[derive(Deserialize)]
+struct Started {
+    demarre: bool,
+}
+
+/// One removal to notify: my Pokemon `surnom`, whose Soul Link partner `partenaire_surnom`
+/// of player `partenaire` fainted in `zone`.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+struct SoulLinkEntry {
+    pid: u32,
+    surnom: String,
+    #[serde(default)]
+    zone: String,
+    partenaire: String,
+    #[serde(default)]
+    partenaire_surnom: String,
+}
+
+fn started_by_default() -> bool {
+    true
+}
+
+/// The part of the Soul Link state the team panel also needs.
+#[derive(Clone, Default)]
+struct SoulLinkShared {
+    demarre: bool,
+    pids: HashSet<u32>,
+}
+
+/// Remembers the removals already notified, keyed by (pid, partner). The first answer after
+/// launch only marks them: it never notifies, so reopening a run mid-way stays quiet.
+#[derive(Default)]
+struct SoulLinkTracker {
+    marked: bool,
+    seen: HashSet<(u32, String)>,
+}
+
+impl SoulLinkTracker {
+    /// The entries not seen before, in the order the server listed them.
+    fn update(&mut self, entries: &[SoulLinkEntry]) -> Vec<SoulLinkEntry> {
+        if !self.marked {
+            self.marked = true;
+            self.seen.extend(
+                entries
+                    .iter()
+                    .map(|entry| (entry.pid, entry.partenaire.clone())),
+            );
+            return Vec::new();
+        }
+        entries
+            .iter()
+            .filter(|entry| self.seen.insert((entry.pid, entry.partenaire.clone())))
+            .cloned()
+            .collect()
+    }
 }
 
 #[derive(Default)]
@@ -93,9 +171,117 @@ impl Controller {
         let (layouts_tx, layouts) = mpsc::channel();
         let (team_tx, mut teams) = watch::channel(None);
         let (encounter_tx, mut encounters) = tokio::sync::mpsc::unbounded_channel();
+        // Dies with the game's team sender, so the Soul Link poll stops when the game closes.
+        let mut alive = team_tx.subscribe();
         let Some(window) = running.watch_nuzlocke(layouts, team_tx, encounter_tx) else {
             return;
         };
+        let (soul_tx, soul) = watch::channel(SoulLinkShared::default());
+        let (notices_tx, mut notices) = tokio::sync::mpsc::unbounded_channel();
+        // Soul Link: one poll every 10 s in a single loop, so requests never stack; any
+        // error, a 404 or an older server just stays silent.
+        let soul_client = client.clone();
+        let soul_window = window.clone();
+        let soul_state = soul_tx.clone();
+        self.shared.rt.spawn(async move {
+            let mut tracker = SoulLinkTracker::default();
+            let mut every = tokio::time::interval(SOUL_LINK_EVERY);
+            every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            let path = format!("/echanges/api/nuzlocke/{rom_id}/soul-link");
+            loop {
+                tokio::select! {
+                    _ = every.tick() => {}
+                    changed = alive.changed() => {
+                        if changed.is_err() {
+                            break;
+                        }
+                        continue;
+                    }
+                }
+                let request = soul_client
+                    .request(reqwest::Method::GET, &path)
+                    .timeout(Duration::from_secs(8));
+                let link = match soul_client.send(request).await {
+                    Ok(response) => match response.json::<SoulLink>().await {
+                        Ok(link) => link,
+                        Err(_) => continue,
+                    },
+                    // An older server has no such route: stop asking, silently.
+                    Err(Error::Status(404)) => break,
+                    Err(_) => continue,
+                };
+                let pids = link.a_retirer.iter().map(|entry| entry.pid).collect();
+                let _ = soul_state.send(SoulLinkShared {
+                    demarre: link.demarre,
+                    pids,
+                });
+                let demarre = link.demarre;
+                let _ = soul_window.upgrade_in_event_loop(move |window| {
+                    window.set_nuzlocke_demarre(demarre);
+                });
+                for entry in tracker.update(&link.a_retirer) {
+                    let _ = notices_tx.send(entry);
+                }
+            }
+        });
+        // Each new removal is shown in turn, a few seconds each, in its own notice on the
+        // screen so an achievement popup in progress is never overwritten.
+        let notice_window = window.clone();
+        self.shared.rt.spawn(async move {
+            while let Some(entry) = notices.recv().await {
+                let partner = if entry.partenaire_surnom.is_empty() {
+                    entry.partenaire.clone()
+                } else {
+                    entry.partenaire_surnom.clone()
+                };
+                let text = tr!(
+                    "{partner} of {player} died: {pokemon} must be removed",
+                    partner = partner,
+                    player = entry.partenaire,
+                    pokemon = entry.surnom
+                );
+                let _ = notice_window.upgrade_in_event_loop(move |window| {
+                    window.set_nuzlocke_notice(text.into());
+                });
+                tokio::time::sleep(NOTICE_FOR).await;
+                let _ = notice_window
+                    .upgrade_in_event_loop(|window| window.set_nuzlocke_notice("".into()));
+            }
+        });
+        // The panel's start button posts here.
+        let start_client = client.clone();
+        let start_window = window.clone();
+        let start_soul = soul_tx.clone();
+        let start_state = soul_tx.subscribe();
+        let rt = self.shared.rt.handle().clone();
+        if let Some(window) = window.upgrade() {
+            window.on_start_nuzlocke(move || {
+                let path = format!("/echanges/api/nuzlocke/{rom_id}/demarrer");
+                let client = start_client.clone();
+                let window = start_window.clone();
+                let soul = start_soul.clone();
+                let mut state = start_state.clone();
+                rt.spawn(async move {
+                    let request = client
+                        .request(reqwest::Method::POST, &path)
+                        .timeout(Duration::from_secs(8))
+                        .json(&serde_json::json!({}));
+                    let Ok(response) = client.send(request).await else {
+                        return;
+                    };
+                    let Ok(started) = response.json::<Started>().await else {
+                        return;
+                    };
+                    if started.demarre {
+                        let mut shared = state.borrow_and_update().clone();
+                        shared.demarre = true;
+                        let _ = soul.send(shared);
+                        let _ = window
+                            .upgrade_in_event_loop(|window| window.set_nuzlocke_demarre(true));
+                    }
+                });
+            });
+        }
         let table_client = client.clone();
         self.shared.rt.spawn(async move {
             if let Ok(table) = table_client
@@ -145,8 +331,9 @@ impl Controller {
                 return;
             };
             let mut sprites = SpriteCache::default();
+            let soul = soul;
             let panel = client.get_json(&from_save, &[]).await.ok().flatten();
-            show_panel(&http, &window, &mut sprites, panel).await;
+            show_panel(&http, &window, &mut sprites, &soul, panel).await;
             while teams.changed().await.is_ok() {
                 let team = teams.borrow_and_update().clone();
                 let panel = match team.as_ref() {
@@ -157,7 +344,7 @@ impl Controller {
                 if team.is_some() && panel.as_ref().is_some_and(|panel| !panel.direct) {
                     continue;
                 }
-                show_panel(&http, &window, &mut sprites, panel).await;
+                show_panel(&http, &window, &mut sprites, &soul, panel).await;
             }
         });
     }
@@ -228,10 +415,13 @@ async fn show_panel(
     http: &reqwest::Client,
     window: &Weak<GameWindow>,
     sprites: &mut SpriteCache,
+    soul: &watch::Receiver<SoulLinkShared>,
     panel: Option<Panel>,
 ) {
+    let soul = soul.borrow().clone();
     let live = panel.as_ref().is_some_and(|p| p.direct);
     let unverified = panel.as_ref().is_some_and(|p| p.verifie == Some(false));
+    let demarre = panel.as_ref().is_some_and(|p| p.demarre) || soul.demarre;
     let team = if let Some(mut panel) = panel {
         panel.equipe.truncate(6);
         sprites.load(http, &panel.sprites, &panel.equipe).await;
@@ -265,12 +455,14 @@ async fn show_panel(
                     hp: pokemon.pv.unwrap_or(-1),
                     hp_max: pokemon.pv_max.unwrap_or(0),
                     knocked_out: pokemon.mort,
+                    to_remove: soul.pids.contains(&pokemon.pid),
                 })
                 .collect();
             window.set_nuzlocke_team(ModelRc::from(Rc::new(VecModel::from(members))));
         }
         window.set_nuzlocke_live(live);
         window.set_nuzlocke_unverified(unverified);
+        window.set_nuzlocke_demarre(demarre);
     });
 }
 
@@ -294,4 +486,46 @@ async fn sprite(http: &reqwest::Client, url: String) -> Option<SharedPixelBuffer
         rgba.width(),
         rgba.height(),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(pid: u32, partenaire: &str) -> SoulLinkEntry {
+        SoulLinkEntry {
+            pid,
+            surnom: format!("P{pid}"),
+            zone: String::new(),
+            partenaire: partenaire.to_owned(),
+            partenaire_surnom: String::new(),
+        }
+    }
+
+    #[test]
+    fn the_first_answer_only_marks() {
+        let mut tracker = SoulLinkTracker::default();
+        let entries = vec![entry(1, "Lucas"), entry(2, "Lucas")];
+        assert!(tracker.update(&entries).is_empty());
+        // The same entries again stay silent.
+        assert!(tracker.update(&entries).is_empty());
+    }
+
+    #[test]
+    fn new_entries_are_reported_once_in_order() {
+        let mut tracker = SoulLinkTracker::default();
+        tracker.update(&[entry(1, "Lucas")]);
+        let fresh = tracker.update(&[entry(1, "Lucas"), entry(3, "Lucas"), entry(2, "Lea")]);
+        assert_eq!(fresh, vec![entry(3, "Lucas"), entry(2, "Lea")]);
+        assert!(tracker
+            .update(&[entry(3, "Lucas"), entry(2, "Lea")])
+            .is_empty());
+    }
+
+    #[test]
+    fn the_same_pid_with_another_partner_is_a_new_notice() {
+        let mut tracker = SoulLinkTracker::default();
+        tracker.update(&[entry(1, "Lucas")]);
+        assert_eq!(tracker.update(&[entry(1, "Lea")]), vec![entry(1, "Lea")]);
+    }
 }

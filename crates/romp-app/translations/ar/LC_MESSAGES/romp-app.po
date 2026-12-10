@@ -974,3 +974,15 @@ msgstr "لا توجد صورة"
 #: crates/romp-app/ui/game.slint
 msgid "Not verified"
 msgstr "غير مُتحقَّق منه"
+
+#: crates/romp-app/ui/game.slint
+msgid "Start the Nuzlocke"
+msgstr "ابدأ تحدي Nuzlocke"
+
+#: crates/romp-app/ui/game.slint
+msgid "Click again to confirm"
+msgstr "انقر مرة أخرى للتأكيد"
+
+#: crates/romp-app/ui/game.slint
+msgid "To remove"
+msgstr "للإزالة"

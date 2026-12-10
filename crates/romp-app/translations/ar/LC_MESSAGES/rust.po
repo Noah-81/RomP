@@ -1640,3 +1640,7 @@ msgstr "تعذر الوصول إلى GitHub لتنزيل القرص الصلب �
 msgid "The Xbox hard disk download did not match its checksum"
 msgstr "تنزيل القرص الصلب لـ Xbox لم يجتز فحص السلامة (checksum)"
 
+
+#: crates/romp-app/src/app/nuzlocke.rs
+msgid "{partner} of {player} died: {pokemon} must be removed"
+msgstr "{partner} الخاص بـ {player} قد مات: يجب إزالة {pokemon}"

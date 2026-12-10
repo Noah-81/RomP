@@ -1608,3 +1608,7 @@ msgstr "Impossible d'accéder à GitHub pour télécharger le disque dur Xbox"
 msgid "The Xbox hard disk download did not match its checksum"
 msgstr "Le téléchargement du disque dur Xbox ne correspond pas à sa somme de contrôle"
 
+
+#: crates/romp-app/src/app/nuzlocke.rs
+msgid "{partner} of {player} died: {pokemon} must be removed"
+msgstr "{partner} de {player} est mort : {pokemon} doit être retiré"

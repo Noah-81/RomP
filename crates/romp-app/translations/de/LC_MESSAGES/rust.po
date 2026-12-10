@@ -1608,3 +1608,7 @@ msgstr "Konnte GitHub nicht erreichen, um die Xbox-Festplatte herunterzuladen"
 msgid "The Xbox hard disk download did not match its checksum"
 msgstr "Der Download der Xbox-Festplatte stimmt nicht mit seiner Prüfsumme überein"
 
+
+#: crates/romp-app/src/app/nuzlocke.rs
+msgid "{partner} of {player} died: {pokemon} must be removed"
+msgstr "{partner} von {player} ist gestorben: {pokemon} muss entfernt werden"
