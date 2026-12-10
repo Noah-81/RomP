@@ -23,7 +23,10 @@ struct EncounterKey {
 struct Encounters {
     frames: u8,
     candidate: Option<EncounterKey>,
-    active: Option<EncounterKey>,
+    // Only the confirmed event is deduplicated by PID: the map can already
+    // have changed (respawn after a KO) while the emulator still reports the
+    // lingering battle, which must not count as a new encounter.
+    active_pid: Option<u32>,
 }
 
 pub struct Watch {
@@ -118,11 +121,11 @@ impl Watch {
         });
         let key = wild.map(|(key, _)| key);
         let previous = std::mem::replace(&mut self.encounters.candidate, key);
-        if key != previous || key == self.encounters.active {
+        if key != previous || key.map(|key| key.pid) == self.encounters.active_pid {
             return None;
         }
-        // Wait for two matching reads to avoid recording the previous opponent at battle startup.
-        self.encounters.active = key;
+        // Wait for two matching reads (PID and zone) to avoid recording the previous opponent at battle startup.
+        self.encounters.active_pid = key.map(|key| key.pid);
         Some(RunnerMsg::NuzlockeEncounter(wild.map(|(key, battle)| {
             NuzlockeEncounter {
                 team: self.team_packet(battle.team),
@@ -335,17 +338,28 @@ mod tests {
 
         let mut watch = Watch::with_layout("CPUF".into(), layout);
         ram[0x2040] = 1;
-        ram[0x2042..0x2044].copy_from_slice(&342u16.to_le_bytes());
+        ram[0x2042..0x2044].copy_from_slice(&33u16.to_le_bytes());
         for _ in 0..2 {
             assert_eq!(watch.update(&ram, false, true), [None, None]);
         }
         ram[0x2040] = 0;
+        // At startup, two samples with the same PID but different maps are not enough.
+        assert_eq!(watch.update(&ram, false, true), [None, None]);
+        ram[0x2042..0x2044].copy_from_slice(&63u16.to_le_bytes());
+        assert_eq!(watch.update(&ram, false, true), [None, None]);
+        ram[0x2042..0x2044].copy_from_slice(&33u16.to_le_bytes());
         assert_eq!(watch.update(&ram, false, true), [None, None]);
         assert!(matches!(
             watch.update(&ram, false, true),
             [None, Some(RunnerMsg::NuzlockeEncounter(Some(encounter)))]
-                if encounter.map == 342 && encounter.opponent[0] == 1
+                if encounter.map == 33 && encounter.opponent[0] == 1
         ));
+        // After a KO the map already shows the respawn town while the same
+        // battle lingers: same PID must not record a ghost encounter.
+        ram[0x2042..0x2044].copy_from_slice(&63u16.to_le_bytes());
+        for _ in 0..2 {
+            assert_eq!(watch.update(&ram, false, true), [None, None]);
+        }
         ram[0x2804] = 3;
         assert_eq!(watch.update(&ram, false, true), [None, None]);
         ram[0x2804] = 0;
@@ -357,5 +371,14 @@ mod tests {
             watch.update(&ram, false, true),
             [None, Some(RunnerMsg::NuzlockeEncounter(None))]
         );
+        // A real battle end is still followed by a new encounter on a new PID.
+        ram[0x30..0x32].copy_from_slice(&0x2100u16.to_le_bytes());
+        ram[0x2800] = 2;
+        assert_eq!(watch.update(&ram, false, true), [None, None]);
+        assert!(matches!(
+            watch.update(&ram, false, true),
+            [None, Some(RunnerMsg::NuzlockeEncounter(Some(encounter)))]
+                if encounter.map == 63 && encounter.opponent[0] == 2
+        ));
     }
 }
