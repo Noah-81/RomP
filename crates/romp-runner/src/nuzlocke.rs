@@ -132,17 +132,24 @@ impl Watch {
         team_due: bool,
         encounter_due: bool,
     ) -> [Option<RunnerMsg>; 2] {
-        let (team_bytes, battle, known) = match &mut self.source {
+        let mut overlay = None;
+        let (mut team_bytes, battle, known) = match &mut self.source {
             Source::Known(layout) => {
                 let layout = *layout;
                 match read_party(ram, layout) {
-                    Some(party) => (party.bytes, party.battle, true),
+                    Some(party) => {
+                        overlay = gen5_battle_hp(ram, layout, party.bytes);
+                        (party.bytes, party.battle, true)
+                    }
                     None => (&[][..], None, true),
                 }
             }
             // A detected team gets no battle or encounter tracking.
             Source::Detect(detect) => (detect.update(ram, team_due).unwrap_or(&[]), None, false),
         };
+        if let Some(bytes) = overlay.as_deref() {
+            team_bytes = bytes;
+        }
         let team = team_due.then(|| self.update_team(team_bytes)).flatten();
         let encounter = (encounter_due && known)
             .then(|| self.update_encounter(ram, battle))
@@ -360,6 +367,69 @@ fn half_word(ram: &[u8], offset: u32) -> Option<u16> {
     ))
 }
 
+/// Gen 5 only, while a battle signature is present: the main battle data table holds up to
+/// six pointers to the player's BattleMon structures. Each one points at its PK5 record and
+/// carries the live HP, so those HP are copied into the team records' encrypted tail (PID and
+/// checksum stay valid) and the Atelier shows live HP and KOs. Any doubt (pointer out of RAM,
+/// PK5 not in the team, HP above max) falls back to the overworld team.
+fn gen5_battle_hp(ram: &[u8], layout: NuzlockeLayout, team: &[u8]) -> Option<Vec<u8>> {
+    if layout.gen != 5 {
+        return None;
+    }
+    let ram = ram.get(..RAM_SIZE)?;
+    let status = half_word(ram, layout.battle_status?)?;
+    if !matches!(status, 0x2100 | 0x2101 | 0xF7F3) {
+        return None;
+    }
+    let table = layout.battle_table?;
+    let mut patched = team.to_vec();
+    let mut seen = 0usize;
+    for slot in 0..6u32 {
+        let ptr = word(ram, table.checked_add(slot * 4)?)?;
+        if ptr == 0 {
+            continue;
+        }
+        let bmon = usize::try_from(ptr.checked_sub(RAM_BASE)?).ok()?;
+        if bmon + 0x12 > RAM_SIZE {
+            return None;
+        }
+        let src = word(ram, bmon as u32)?.checked_sub(RAM_BASE)? as usize;
+        if src + GEN5_RECORD_SIZE > RAM_SIZE {
+            return None;
+        }
+        let hp_max = half_word(ram, bmon as u32 + 0x0E)?;
+        let hp = half_word(ram, bmon as u32 + 0x10)?;
+        if hp > hp_max {
+            return None;
+        }
+        let pid = word(ram, src as u32)?;
+        let Some(index) = team
+            .chunks_exact(GEN5_RECORD_SIZE)
+            .position(|record| record[..4] == pid.to_le_bytes())
+        else {
+            return None;
+        };
+        let record = &mut patched[index * GEN5_RECORD_SIZE..(index + 1) * GEN5_RECORD_SIZE];
+        xor_tail(record, pid);
+        record[0x8E..0x90].copy_from_slice(&hp.to_le_bytes());
+        record[0x90..0x92].copy_from_slice(&hp_max.to_le_bytes());
+        xor_tail(record, pid);
+        seen += 1;
+    }
+    (seen > 0).then_some(patched)
+}
+
+/// The team tail (from 0x88) is XOR-encrypted with a keystream seeded by the PID; the
+/// operation is symmetric, so the same call decrypts and re-encrypts.
+fn xor_tail(record: &mut [u8], pid: u32) {
+    let mut seed = pid;
+    for chunk in record[0x88..].chunks_exact_mut(2) {
+        seed = seed.wrapping_mul(0x41C64E6D).wrapping_add(0x6073);
+        let plain = u16::from_le_bytes([chunk[0], chunk[1]]) ^ (seed >> 16) as u16;
+        chunk.copy_from_slice(&plain.to_le_bytes());
+    }
+}
+
 fn battle_team<'a>(
     ram: &'a [u8],
     layout: NuzlockeLayout,
@@ -403,6 +473,7 @@ mod tests {
             opponent_trainer: None,
             map: None,
             parent_map: None,
+            battle_table: None,
         };
         let mut ram = vec![0; RAM_SIZE];
         ram[2984..2988].copy_from_slice(&(RAM_BASE + 0x1000).to_le_bytes());
@@ -444,6 +515,7 @@ mod tests {
             opponent_trainer: None,
             map: None,
             parent_map: None,
+            battle_table: None,
         };
         ram[start - 4] = 1;
         assert_eq!(read_party(&ram, layout).unwrap().bytes.len(), 220);
@@ -466,6 +538,7 @@ mod tests {
             opponent_trainer: Some(0x40),
             map: Some(0x42),
             parent_map: Some(0x44),
+            battle_table: None,
         };
         let mut ram = vec![0; RAM_SIZE];
         ram[0x20..0x24].copy_from_slice(&(RAM_BASE + 0x1000).to_le_bytes());
@@ -662,6 +735,7 @@ mod tests {
                 opponent_trainer: None,
                 map: None,
                 parent_map: None,
+                battle_table: None,
             },
         );
         let watch = Watch::new(&rom(b"SUPER MARIO", 0), games).unwrap();
@@ -684,6 +758,7 @@ mod tests {
                 opponent_trainer: None,
                 map: None,
                 parent_map: None,
+                battle_table: None,
             },
         );
         let watch = Watch::new(&rom(b"SUPER MARIO", 0), families).unwrap();
@@ -709,5 +784,168 @@ mod tests {
             [Some(RunnerMsg::NuzlockeTeam(Some(team))), None]
                 if team.bytes.len() == 2 * 220 && team.bytes[..4] == 0x1234_5678u32.to_le_bytes()
         ));
+    }
+
+    fn gen5_layout() -> NuzlockeLayout {
+        NuzlockeLayout {
+            gen: 5,
+            pointer: None,
+            offset: None,
+            team: 0x1000,
+            battle_status: Some(0x30),
+            battle_team: None,
+            opponent: None,
+            opponent_trainer: None,
+            map: None,
+            parent_map: None,
+            battle_table: Some(0x40),
+        }
+    }
+
+    /// An equipe whose first record starts at `start` (count at `start - 4`), per the layout.
+    fn plant_layout_team(ram: &mut [u8], start: usize, pids: &[u32], size: usize) {
+        ram[start - 4] = pids.len() as u8;
+        for (i, pid) in pids.iter().enumerate() {
+            let at = start + i * size;
+            ram[at..at + size].copy_from_slice(&make_record(*pid, size));
+        }
+    }
+
+    /// A Gen 5 battle scene: signature, pointer table, a BattleMon at 0x2000 pointing to
+    /// the PK5 at `src`, with the given live HP.
+    fn plant_gen5_battle(
+        ram: &mut [u8],
+        status: u16,
+        table: &[u32],
+        src: u32,
+        pid: u32,
+        hp: u16,
+        hp_max: u16,
+    ) {
+        ram[0x30..0x32].copy_from_slice(&status.to_le_bytes());
+        for (i, ptr) in table.iter().enumerate() {
+            ram[0x40 + i * 4..0x44 + i * 4].copy_from_slice(&ptr.to_le_bytes());
+        }
+        ram[0x2000..0x2004].copy_from_slice(&(RAM_BASE + src).to_le_bytes());
+        ram[0x200E..0x2010].copy_from_slice(&hp_max.to_le_bytes());
+        ram[0x2010..0x2012].copy_from_slice(&hp.to_le_bytes());
+        ram[src as usize..src as usize + 4].copy_from_slice(&pid.to_le_bytes());
+    }
+
+    /// The live HP of a record, once its tail is decrypted with its own PID.
+    fn record_hp(record: &[u8]) -> (u16, u16) {
+        let mut copy = record.to_vec();
+        xor_tail(
+            &mut copy,
+            u32::from_le_bytes(record[..4].try_into().unwrap()),
+        );
+        (
+            u16::from_le_bytes(copy[0x8E..0x90].try_into().unwrap()),
+            u16::from_le_bytes(copy[0x90..0x92].try_into().unwrap()),
+        )
+    }
+
+    #[test]
+    fn gen5_battle_copies_live_hp_and_kos_into_the_team_packet() {
+        let mut ram = vec![0; RAM_SIZE];
+        let pid = 0x1234_5678;
+        plant_layout_team(&mut ram, 0x1000, &[pid], GEN5_RECORD_SIZE);
+        let table = [RAM_BASE + 0x2000, 0, 0, 0, 0, 0];
+        plant_gen5_battle(&mut ram, 0x2100, &table, 0x3000, pid, 17, 19);
+        let mut watch = Watch::with_layout("IRBF".into(), gen5_layout());
+        let [team, encounter] = watch.update(&ram, true, false);
+        assert_eq!(encounter, None);
+        let Some(RunnerMsg::NuzlockeTeam(Some(team))) = team else {
+            panic!("expected a team packet")
+        };
+        assert_eq!(team.bytes.len(), GEN5_RECORD_SIZE);
+        assert_eq!(team.bytes[..4], pid.to_le_bytes());
+        assert!(valid_record(&team.bytes));
+        assert_eq!(record_hp(&team.bytes), (17, 19));
+        // A KO reads as 0 HP.
+        plant_gen5_battle(&mut ram, 0x2100, &table, 0x3000, pid, 0, 19);
+        let [team, _] = watch.update(&ram, true, false);
+        let Some(RunnerMsg::NuzlockeTeam(Some(team))) = team else {
+            panic!("expected a team packet")
+        };
+        assert_eq!(record_hp(&team.bytes), (0, 19));
+        // Out of battle, the overworld team is sent unchanged.
+        plant_gen5_battle(&mut ram, 0xF841, &table, 0x3000, pid, 0, 19);
+        let [team, _] = watch.update(&ram, true, false);
+        let Some(RunnerMsg::NuzlockeTeam(Some(team))) = team else {
+            panic!("expected a team packet")
+        };
+        assert_eq!(team.bytes, ram[0x1000..0x1000 + GEN5_RECORD_SIZE]);
+    }
+
+    #[test]
+    fn gen5_doubtful_battle_data_falls_back_to_the_overworld_team() {
+        let mut ram = vec![0; RAM_SIZE];
+        let pid = 0xAABB_CCDD;
+        plant_layout_team(&mut ram, 0x1000, &[pid], GEN5_RECORD_SIZE);
+        fn team(ram: &[u8]) -> &[u8] {
+            &ram[0x1000..0x1000 + GEN5_RECORD_SIZE]
+        }
+        let layout = gen5_layout();
+        // Pointer outside DS RAM.
+        plant_gen5_battle(
+            &mut ram,
+            0x2100,
+            &[0x1000, 0, 0, 0, 0, 0],
+            0x3000,
+            pid,
+            3,
+            19,
+        );
+        assert!(gen5_battle_hp(&ram, layout, team(&ram)).is_none());
+        // BattleMon PK5 not in the team (capture demo): no HP overlay.
+        plant_gen5_battle(
+            &mut ram,
+            0x2100,
+            &[RAM_BASE + 0x2000, 0, 0, 0, 0, 0],
+            0x3000,
+            0x9999_9999,
+            3,
+            19,
+        );
+        assert!(gen5_battle_hp(&ram, layout, team(&ram)).is_none());
+        // Incoherent HP (above max).
+        plant_gen5_battle(
+            &mut ram,
+            0x2100,
+            &[RAM_BASE + 0x2000, 0, 0, 0, 0, 0],
+            0x3000,
+            pid,
+            25,
+            19,
+        );
+        assert!(gen5_battle_hp(&ram, layout, team(&ram)).is_none());
+        // Valid data again: the overlay applies.
+        plant_gen5_battle(
+            &mut ram,
+            0x2100,
+            &[RAM_BASE + 0x2000, 0, 0, 0, 0, 0],
+            0x3000,
+            pid,
+            15,
+            19,
+        );
+        let patched = gen5_battle_hp(&ram, layout, team(&ram)).unwrap();
+        assert_eq!(record_hp(&patched), (15, 19));
+    }
+
+    #[test]
+    fn gen4_never_uses_the_battle_table() {
+        let mut ram = vec![0; RAM_SIZE];
+        let mut layout = gen5_layout();
+        layout.gen = 4;
+        layout.pointer = Some(0x20);
+        layout.offset = Some(32);
+        layout.team = 0x100;
+        plant_layout_team(&mut ram, 0x2100, &[0x1111_2222], GEN4_RECORD_SIZE);
+        ram[0x30..0x32].copy_from_slice(&0x2100u16.to_le_bytes());
+        ram[0x40..0x44].copy_from_slice(&(RAM_BASE + 0x2000).to_le_bytes());
+        let team = &ram[0x2100..0x2100 + GEN4_RECORD_SIZE];
+        assert!(gen5_battle_hp(&ram, layout, team).is_none());
     }
 }

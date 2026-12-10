@@ -5438,6 +5438,7 @@ dependencies = [
  "libc",
  "postcard",
  "serde",
+ "serde_json",
  "uds_windows",
  "windows-sys 0.61.2",
 ]

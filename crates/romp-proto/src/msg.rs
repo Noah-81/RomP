@@ -95,6 +95,12 @@ pub struct NuzlockeLayout {
     pub map: Option<u32>,
     #[serde(rename = "carte_parent")]
     pub parent_map: Option<u32>,
+    /// Gen 5 only: the main battle data table (mainBattleDataPtr), whose first six u32
+    /// point to the player's BattleMon structures while a battle signature is present.
+    /// `default` keeps older jeux_direct.json files (without this field) loadable; older
+    /// runners ignore the unknown field in newer files.
+    #[serde(rename = "table_combat", default)]
+    pub battle_table: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -237,4 +243,25 @@ pub enum RunnerMsg {
     },
     NuzlockeTeam(Option<NuzlockeTeam>),
     NuzlockeEncounter(Option<NuzlockeEncounter>),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nuzlocke_layout_tolerates_missing_and_unknown_fields() {
+        // An older jeux_direct.json, without table_combat, still loads.
+        let old = r#"{"gen":5,"pointeur":null,"decalage":null,"equipe":2312500,"combat":1908504,
+            "equipe_combat":null,"adversaire":null,"dresseur_adverse":2523966,"carte":2467378,
+            "carte_parent":2467380}"#;
+        let layout: NuzlockeLayout = serde_json::from_str(old).unwrap();
+        assert_eq!(layout.battle_table, None);
+        // An older runner ignores the new field of a newer file (serde skips unknown fields).
+        let new = r#"{"gen":5,"pointeur":null,"decalage":null,"equipe":2312500,"combat":1908504,
+            "equipe_combat":null,"adversaire":null,"dresseur_adverse":2523966,"carte":2467378,
+            "carte_parent":2467380,"table_combat":2525624}"#;
+        let layout: NuzlockeLayout = serde_json::from_str(new).unwrap();
+        assert_eq!(layout.battle_table, Some(2525624));
+    }
 }
