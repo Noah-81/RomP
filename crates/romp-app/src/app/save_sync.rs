@@ -797,14 +797,16 @@ impl Controller {
 
     pub(super) fn sync_ended(&self, token: u64) {
         self.syncs.borrow_mut().end(token);
-        if !self.quitting.get() {
+        if self.quitting.get() {
+            if self.syncs.borrow().is_empty() {
+                let _ = slint::quit_event_loop();
+            } else if let Some(ui) = self.ui() {
+                ui.set_quit_waiting_games(syncing_label(&self.syncs.borrow().titles()).into());
+            }
             return;
         }
-        if self.syncs.borrow().is_empty() {
-            let _ = slint::quit_event_loop();
-        } else if let Some(ui) = self.ui() {
-            ui.set_quit_waiting_games(syncing_label(&self.syncs.borrow().titles()).into());
-        }
+        // The end of a sync is also what a pending OpenGL retry could have been waiting for.
+        self.retry_without_vulkan();
     }
 
     /// Whether RomP may quit now; otherwise it waits for the saves syncing, saying so.

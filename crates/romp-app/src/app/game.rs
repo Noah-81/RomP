@@ -787,9 +787,14 @@ impl Controller {
             self.install_run.set(false);
         }
         if self.running.borrow().is_none() && !self.preparing.get() {
-            // The player starting a game themselves ends whatever a failed Vulkan had lined up.
-            self.graphics_retry.take();
-            self.opengl_trial.take();
+            // The player starting the game themselves ends the automatic relaunch a failed
+            // Vulkan had lined up, but its OpenGL trial still happens, on this very launch.
+            if let Some(trial) = trial_on_player_play(
+                self.graphics_retry.take(),
+                self.current_game().map(|g| g.id),
+            ) {
+                self.opengl_trial.set(trial);
+            }
             self.graphics_notice.take();
         }
         self.prepare_game(slot);
@@ -1679,18 +1684,25 @@ impl Controller {
     /// Starts the game whose Vulkan graphics failed again, once nothing of it is still running
     /// or syncing, and only while its page is still the one open.
     pub(super) fn retry_without_vulkan(&self) {
-        if self.running.borrow().is_some() || self.syncing_game.get().is_some() {
-            return;
+        match plan_retry(
+            self.running.borrow().is_some(),
+            self.syncing_game.get().is_some(),
+            !self.syncs.borrow().is_empty(),
+            self.quitting.get(),
+            self.graphics_retry.get(),
+            self.current_game().map(|g| g.id),
+        ) {
+            Retry::Wait => {}
+            Retry::Drop => {
+                self.graphics_retry.take();
+                self.graphics_notice.take();
+            }
+            Retry::Launch(trial) => {
+                self.graphics_retry.take();
+                self.opengl_trial.set(trial);
+                self.prepare_game(self.played_slot.get());
+            }
         }
-        let Some((id, trial)) = self.graphics_retry.take() else {
-            return;
-        };
-        if self.current_game().map(|g| g.id) != Some(id) {
-            self.graphics_notice.take();
-            return;
-        }
-        self.opengl_trial.set(trial);
-        self.prepare_game(self.played_slot.get());
     }
 
     fn first_frame_shown(&self, core: &'static CoreInfo) {
@@ -1789,6 +1801,45 @@ impl Controller {
     }
 }
 
+/// What a pending Vulkan retry becomes: launched on OpenGL once nothing of the game is still
+/// running or syncing and its page is still the one open, dropped when another page is open,
+/// and otherwise left waiting, whichever ends first, the game or its save sync.
+enum Retry {
+    Wait,
+    Drop,
+    Launch(Option<&'static str>),
+}
+
+fn plan_retry(
+    running: bool,
+    syncing: bool,
+    syncs_busy: bool,
+    quitting: bool,
+    retry: Option<(i64, Option<&'static str>)>,
+    current: Option<i64>,
+) -> Retry {
+    if running || syncing || syncs_busy || quitting {
+        return Retry::Wait;
+    }
+    let Some((id, trial)) = retry else {
+        return Retry::Wait;
+    };
+    if current != Some(id) {
+        return Retry::Drop;
+    }
+    Retry::Launch(trial)
+}
+
+/// The OpenGL trial a player's own Play click keeps: the one lined up for the game whose page
+/// is open, so this launch draws through OpenGL instead of cancelling the trial.
+fn trial_on_player_play(
+    retry: Option<(i64, Option<&'static str>)>,
+    current: Option<i64>,
+) -> Option<Option<&'static str>> {
+    let (id, trial) = retry?;
+    (current == Some(id)).then_some(trial)
+}
+
 fn save_look(
     store: &std::sync::Mutex<crate::store::Store>,
     platform: &str,
@@ -1833,5 +1884,62 @@ mod tests {
         let romms = put(romm.path(), "roms/snes/7/Game.sfc");
         assert_eq!(download_dir_in(romp.path(), &romms, 7), None);
         assert!(romm.path().join("roms/snes/7/Game.sfc").exists());
+    }
+
+    #[test]
+    fn the_opengl_retry_waits_for_the_save_sync_whatever_ends_first() {
+        use super::{plan_retry, Retry};
+        let retry = Some((35, Some("azahar")));
+        // The game is still closing, or its saves still syncing, or RomP is quitting:
+        // the retry waits and is not consumed.
+        for busy in [
+            (true, false, false, false),
+            (false, true, false, false),
+            (false, false, true, false),
+            (false, false, false, true),
+        ] {
+            assert!(
+                matches!(
+                    plan_retry(busy.0, busy.1, busy.2, busy.3, retry, Some(35)),
+                    Retry::Wait
+                ),
+                "{busy:?}"
+            );
+        }
+        // Nothing busy anymore, on the game's own page: it is launched on OpenGL.
+        assert!(matches!(
+            plan_retry(false, false, false, false, retry, Some(35)),
+            Retry::Launch(Some("azahar"))
+        ));
+        // Another page is open: the retry is dropped.
+        assert!(matches!(
+            plan_retry(false, false, false, false, retry, Some(7)),
+            Retry::Drop
+        ));
+        assert!(matches!(
+            plan_retry(false, false, false, false, retry, None),
+            Retry::Drop
+        ));
+        // Nothing was lined up: nothing to do.
+        assert!(matches!(
+            plan_retry(false, false, false, false, None, Some(35)),
+            Retry::Wait
+        ));
+    }
+
+    #[test]
+    fn a_player_pressing_play_keeps_the_opengl_trial_for_that_game() {
+        use super::trial_on_player_play;
+        assert_eq!(
+            trial_on_player_play(Some((35, Some("azahar"))), Some(35)),
+            Some(Some("azahar")),
+            "the click launches the game on OpenGL instead of cancelling the trial"
+        );
+        assert_eq!(
+            trial_on_player_play(Some((35, Some("azahar"))), Some(7)),
+            None,
+            "another game's page: the lined-up retry is just dropped"
+        );
+        assert_eq!(trial_on_player_play(None, Some(35)), None);
     }
 }

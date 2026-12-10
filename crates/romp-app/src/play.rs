@@ -250,15 +250,26 @@ const RESUME_GRACE: Duration = Duration::from_secs(20);
 const NOTICE_FOR: Duration = Duration::from_secs(8);
 
 /// Whether the runner's end looks like a graphics driver taking it down: on Vulkan, before any
-/// frame, with no error of its own, and not while loading a save that could be to blame.
+/// frame, with no error of its own. Such a death is the graphics' fault, never a failed resume.
 fn died_early_on_vulkan(
     vulkan: bool,
     said_why: bool,
     frame_shown: bool,
     code: Option<i32>,
-    failed_resume: bool,
 ) -> bool {
-    vulkan && !said_why && !frame_shown && code != Some(0) && !failed_resume
+    vulkan && !said_why && !frame_shown && code != Some(0)
+}
+
+/// Whether the run's end is a failed resume: a save was loading, the emulator said no why,
+/// the graphics are not to blame, and it stopped within the grace period.
+fn failed_resume(
+    resumed: bool,
+    vulkan_reported: bool,
+    graphics_blamed: bool,
+    within_grace: bool,
+    code: Option<i32>,
+) -> bool {
+    resumed && !vulkan_reported && !graphics_blamed && within_grace && code != Some(0)
 }
 
 struct Game {
@@ -1821,14 +1832,21 @@ pub fn launch(
                     said_why = true;
                 }
                 let started_now = matches!(event, SessionEvent::Runner(RunnerMsg::Started { .. }));
-                // A runner stopped by its graphics didn't fail to load the save.
-                let failed_resume = resumed
-                    && !vulkan_reported
-                    && launched.elapsed() < RESUME_GRACE
-                    && matches!(event, SessionEvent::Ended { code, .. } if code != Some(0));
                 let died_early = !closing.get()
                     && matches!(&event, SessionEvent::Ended { code, .. }
-                        if died_early_on_vulkan(vulkan, said_why, frame_shown, *code, failed_resume));
+                        if died_early_on_vulkan(vulkan, said_why, frame_shown, *code));
+                // A runner stopped by its graphics didn't fail to load the save.
+                let ended_code = match &event {
+                    SessionEvent::Ended { code, .. } => *code,
+                    _ => None,
+                };
+                let failed_resume = failed_resume(
+                    resumed,
+                    vulkan_reported,
+                    died_early,
+                    launched.elapsed() < RESUME_GRACE,
+                    ended_code,
+                );
                 handle_event(ui, event, &game.finish, &started);
                 if let (true, Some(failed)) = (died_early, &graphics_failed) {
                     failed(GraphicsFailure::Unconfirmed);
@@ -2218,13 +2236,55 @@ mod tests {
     #[test]
     fn only_a_silent_death_before_the_first_frame_on_vulkan_blames_the_graphics() {
         use super::died_early_on_vulkan as died;
-        assert!(died(true, false, false, Some(1), false));
-        assert!(died(true, false, false, None, false), "killed by a signal");
-        assert!(!died(false, false, false, Some(1), false), "on OpenGL");
-        assert!(!died(true, true, false, Some(1), false), "it said why");
-        assert!(!died(true, false, true, Some(1), false), "it had drawn");
-        assert!(!died(true, false, false, Some(0), false), "it closed");
-        assert!(!died(true, false, false, Some(1), true), "a bad resume");
+        assert!(died(true, false, false, Some(1)));
+        assert!(died(true, false, false, None), "killed by a signal");
+        assert!(!died(false, false, false, Some(1)), "on OpenGL");
+        assert!(!died(true, true, false, Some(1)), "it said why");
+        assert!(!died(true, false, true, Some(1)), "it had drawn");
+        assert!(!died(true, false, false, Some(0)), "it closed");
+    }
+
+    #[test]
+    fn a_vulkan_death_before_the_first_frame_is_not_a_failed_resume() {
+        use super::{died_early_on_vulkan as died, failed_resume};
+        // Vulkan took the runner down before any frame: the graphics are to blame, so the
+        // automatic save is not set aside and no resume failure is shown.
+        let graphics_blamed = died(true, false, false, Some(-1073741819));
+        assert!(graphics_blamed, "the Windows 0xC0000005 exit code");
+        assert!(!failed_resume(
+            true,
+            false,
+            graphics_blamed,
+            true,
+            Some(-1073741819)
+        ));
+        // A real failed resume keeps its behaviour: a frame was shown, or it ran on OpenGL.
+        assert!(!died(true, false, true, Some(1)), "a frame was shown");
+        assert!(failed_resume(true, false, false, true, Some(1)));
+        assert!(!died(false, false, false, Some(1)), "on OpenGL");
+        assert!(failed_resume(
+            true,
+            false,
+            died(false, false, false, Some(1)),
+            true,
+            Some(1)
+        ));
+        assert!(
+            !failed_resume(true, false, false, false, Some(1)),
+            "after the grace period"
+        );
+        assert!(
+            !failed_resume(true, true, false, true, Some(1)),
+            "the emulator said why"
+        );
+        assert!(
+            !failed_resume(false, false, false, true, Some(1)),
+            "nothing was resumed"
+        );
+        assert!(
+            !failed_resume(true, false, false, true, Some(0)),
+            "it closed cleanly"
+        );
     }
 
     use super::*;

@@ -580,6 +580,8 @@ pub fn default_options(core_id: &str, vulkan: bool) -> Vec<(String, String)> {
         // only place the sandbox lets it write. Touches come from the pointer, and without
         // stick movement the cursor goes after 4 s.
         "azahar" => &[
+            // OpenGL always works; Vulkan replaces it where this computer has it.
+            ("citra_graphics_api", "OpenGL"),
             ("citra_layout_option", "large_screen"),
             ("citra_swap_screen", "Top"),
             ("citra_large_screen_proportion", "2.00"),
@@ -1003,6 +1005,22 @@ mod tests {
             .find(|core| core.id == "azahar")
             .unwrap();
         assert_eq!(core.options, [("citra_graphics_api", "Vulkan")]);
+    }
+
+    #[test]
+    fn azahar_asks_the_core_for_opengl_when_vulkan_is_not_used() {
+        let options = default_options("azahar", false);
+        assert!(
+            options.contains(&("citra_graphics_api".into(), "OpenGL".into())),
+            "the OpenGL choice reaches the core option"
+        );
+        if vulkan_available("azahar") {
+            let options = default_options("azahar", true);
+            assert!(
+                options.contains(&("citra_graphics_api".into(), "Vulkan".into())),
+                "Vulkan still replaces it where there is Vulkan"
+            );
+        }
     }
 
     #[test]

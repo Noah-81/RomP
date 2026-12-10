@@ -229,6 +229,13 @@ static CONSOLES: &[Console] = &[
         }],
     },
     Console {
+        name: "Nintendo 3DS",
+        platform: "3ds",
+        core: "azahar",
+        vulkan: false,
+        settings: &[],
+    },
+    Console {
         name: "Dreamcast",
         platform: "dc",
         core: "flycast",
@@ -412,7 +419,9 @@ mod tests {
             } else {
                 (1920, 1080)
             };
-            let setting = &console.settings[0];
+            let Some(setting) = console.settings.first() else {
+                continue;
+            };
             assert_eq!(setting.label, "Resolution", "{}", console.core);
             for choice in setting.choices {
                 let (w, h) = output_size(console, choice.value);
@@ -608,6 +617,31 @@ mod tests {
         assert!(uses_vulkan("armsx2", &chosen));
         assert!(!choose(&mut chosen, &graphics_key("snes9x"), 1));
         assert!(!uses_vulkan("snes9x", &chosen));
+    }
+
+    #[test]
+    fn the_3ds_offers_the_vulkan_or_opengl_choice_and_keeps_it() {
+        let chosen = Chosen::new();
+        assert!(
+            console_groups(&chosen).any(|c| c.core == "azahar"),
+            "the 3DS is listed in the Consoles part of Settings"
+        );
+        let mut chosen = Chosen::new();
+        if !has_graphics_choice("azahar") {
+            assert!(!choose(&mut chosen, &graphics_key("azahar"), 1));
+            return;
+        }
+        assert!(choose(&mut chosen, &graphics_key("azahar"), 1));
+        assert!(!uses_vulkan("azahar", &chosen));
+        assert_eq!(
+            chosen.get(&graphics_key("azahar")).map(String::as_str),
+            Some("opengl"),
+            "the choice is kept in the store"
+        );
+        assert!(core_options("azahar", &chosen)
+            .contains(&("citra_graphics_api".into(), "OpenGL".into())));
+        assert!(choose(&mut chosen, &graphics_key("azahar"), 0));
+        assert!(uses_vulkan("azahar", &chosen));
     }
 
     #[test]
