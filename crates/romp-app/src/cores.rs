@@ -479,32 +479,31 @@ pub fn reads_zipped_disks(core_id: &str) -> bool {
 pub enum ScreenLayout {
     Single,
     HybridTop,
-    Split { bottom_inset: f32 },
+    /// One window, where the core draws the top screen large with the touch screen
+    /// beside it (Azahar's Large Screen layout with the top screen prominent).
+    LargeTop,
 }
 
 impl ScreenLayout {
-    /// The fraction of the frame beside the bottom screen on each side.
-    pub fn bottom_inset(self) -> f32 {
-        match self {
-            Self::Split { bottom_inset } => bottom_inset,
-            _ => 0.0,
-        }
-    }
-
     pub fn pointer_pressed(self, u: f32, v: f32, pressed: bool) -> bool {
-        // With the 2:1 hybrid ratio, the touch screen occupies the lower half of the right third.
-        // melonDS DS clamps clicks outside that rectangle to the edge of the touch screen.
-        pressed
-            && (self != Self::HybridTop
-                || ((2.0 / 3.0..=1.0).contains(&u) && (0.5..=1.0).contains(&v)))
+        if !pressed {
+            return false;
+        }
+        match self {
+            // With the 2:1 hybrid ratio, the touch screen occupies the lower half of the
+            // right third. melonDS DS clamps clicks outside that rectangle to its edge.
+            Self::HybridTop => (2.0 / 3.0..=1.0).contains(&u) && (0.5..=1.0).contains(&v),
+            // Azahar maps the pointer onto its own layout and ignores a press outside the
+            // touch screen, so the whole frame is passed on rather than guessing its geometry.
+            Self::LargeTop | Self::Single => true,
+        }
     }
 }
 
 pub fn screen_layout(core_id: &str) -> ScreenLayout {
     match core_id {
         "melondsds" => ScreenLayout::HybridTop,
-        // The 320-wide bottom screen is centred under the 400-wide top screen.
-        "azahar" => ScreenLayout::Split { bottom_inset: 0.1 },
+        "azahar" => ScreenLayout::LargeTop,
         _ => ScreenLayout::Single,
     }
 }
@@ -576,12 +575,14 @@ pub fn default_options(core_id: &str, vulkan: bool) -> Vec<(String, String)> {
             ("melonds_hybrid_ratio", "2"),
             ("melonds_hybrid_small_screen", "one"),
         ],
-        // The top screen over the bottom one, centred, which Romp splits into two windows. Its
-        // user folder goes in the game's save folder, the only place the sandbox lets it write.
-        // Touches come from the pointer, and without stick movement the cursor goes after 4 s.
+        // One window: the top screen large on the left, the touch screen small at the bottom
+        // right, like the DS hybrid layout. Its user folder goes in the game's save folder, the
+        // only place the sandbox lets it write. Touches come from the pointer, and without
+        // stick movement the cursor goes after 4 s.
         "azahar" => &[
-            ("citra_layout_option", "default"),
+            ("citra_layout_option", "large_screen"),
             ("citra_swap_screen", "Top"),
+            ("citra_large_screen_proportion", "2.00"),
             ("citra_render_3d", "off"),
             ("citra_use_libretro_save_path", "LibRetro Default"),
             ("citra_enable_touch_touchscreen", "enabled"),
@@ -947,12 +948,9 @@ mod tests {
     }
 
     #[test]
-    fn ds_screens_stay_together_and_3ds_screens_split() {
+    fn ds_screens_stay_together_and_3ds_screens_share_one_window() {
         assert_eq!(screen_layout("melondsds"), ScreenLayout::HybridTop);
-        assert_eq!(
-            screen_layout("azahar"),
-            ScreenLayout::Split { bottom_inset: 0.1 }
-        );
+        assert_eq!(screen_layout("azahar"), ScreenLayout::LargeTop);
         assert_eq!(screen_layout("snes9x"), ScreenLayout::Single);
     }
 
@@ -966,7 +964,7 @@ mod tests {
         assert!(layout.pointer_pressed(2.0 / 3.0, 0.5, true));
         assert!(layout.pointer_pressed(0.8, 0.75, true));
         assert!(!layout.pointer_pressed(0.8, 0.75, false));
-        assert!(screen_layout("azahar").pointer_pressed(0.25, 0.25, true));
+        assert!(screen_layout("snes9x").pointer_pressed(0.25, 0.25, true));
     }
 
     #[test]
@@ -1008,11 +1006,12 @@ mod tests {
     }
 
     #[test]
-    fn azahar_stacks_the_screens_and_takes_touches_not_the_mouse() {
+    fn azahar_draws_both_screens_in_one_window_and_takes_touches_not_the_mouse() {
         let options = default_options("azahar", false);
         for (key, value) in [
-            ("citra_layout_option", "default"),
+            ("citra_layout_option", "large_screen"),
             ("citra_swap_screen", "Top"),
+            ("citra_large_screen_proportion", "2.00"),
             ("citra_render_3d", "off"),
             ("citra_use_libretro_save_path", "LibRetro Default"),
             ("citra_enable_touch_touchscreen", "enabled"),

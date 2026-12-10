@@ -489,14 +489,9 @@ impl Game {
         });
     }
 
-    fn pointer(&self, u: f32, v: f32, pressed: bool, bottom_half: bool) {
+    fn pointer(&self, u: f32, v: f32, pressed: bool) {
         let (u, v) = crate::rotation::unrotate_point(u, v, self.rotation.get());
-        let inset = if bottom_half {
-            self.screen_layout.bottom_inset()
-        } else {
-            0.0
-        };
-        let (x, y) = input::pointer_coords(u, v, bottom_half, inset);
+        let (x, y) = input::pointer_coords(u, v);
         let pressed = self.screen_layout.pointer_pressed(u, v, pressed);
         self.aim.set((x, y));
         self.send(&AppMsg::Pointer { x, y, pressed });
@@ -1458,12 +1453,7 @@ pub fn launch(
     }
     ui.set_has_menu(true);
     ui.set_status(tr!("Starting…").into());
-    let mut windows = vec![ui];
-    if matches!(opts.screen_layout, ScreenLayout::Split { .. }) {
-        let window = GameWindow::new()?;
-        window.set_game_title(format!("{} — Touch screen", opts.title).into());
-        windows.push(window);
-    }
+    let windows = vec![ui];
     for window in &windows {
         window.global::<crate::Locale>().set_rtl(crate::i18n::rtl());
         window
@@ -1570,8 +1560,8 @@ pub fn launch(
         .controls
         .borrow_mut()
         .set_keyboard_player(opts.players.borrow().player(KEYBOARD));
-    for (i, window) in game.windows.iter().enumerate() {
-        wire(window, &game, i == 1);
+    for window in &game.windows {
+        wire(window, &game);
     }
     game.apply_look();
     game.apply_popups();
@@ -1692,28 +1682,13 @@ pub fn launch(
                         first_frame();
                     }
                     shown = Some((info.width, info.height, info.aspect));
-                    match (
-                        game.windows.get(1),
-                        split_frame(&buf, info.width, info.height),
-                    ) {
-                        (Some(bottom), Some((top_half, bottom_half, half))) => {
-                            show_frame(ui, &game.shading[0], top_half, info.width, half, 0.0);
-                            let bottom_inset = game.screen_layout.bottom_inset();
-                            if bottom_inset > 0.0 {
-                                let (screen, width) =
-                                    inset_columns(bottom_half, info.width, half, bottom_inset);
-                                show_frame(bottom, &game.shading[1], &screen, width, half, 0.0);
-                            } else {
-                                show_frame(bottom, &game.shading[1], bottom_half, info.width, half, 0.0);
-                            }
-                        }
-                        _ if game.rotation.get() % 4 != 0 => {
-                            let turns = game.rotation.get();
-                            let (rotated, w, h) =
-                                crate::rotation::rotate(&buf, info.width, info.height, turns);
-                            show_frame(ui, &game.shading[0], &rotated, w, h, info.aspect);
-                        }
-                        _ => show_frame(ui, &game.shading[0], &buf, info.width, info.height, info.aspect),
+                    if game.rotation.get() % 4 != 0 {
+                        let turns = game.rotation.get();
+                        let (rotated, w, h) =
+                            crate::rotation::rotate(&buf, info.width, info.height, turns);
+                        show_frame(ui, &game.shading[0], &rotated, w, h, info.aspect);
+                    } else {
+                        show_frame(ui, &game.shading[0], &buf, info.width, info.height, info.aspect);
                     }
                 }
                 session.poll_events()
@@ -2005,7 +1980,7 @@ fn show_frame(
     window.set_frame(Image::from_rgba8(pixels));
 }
 
-fn wire(window: &GameWindow, game: &Rc<Game>, bottom_half: bool) {
+fn wire(window: &GameWindow, game: &Rc<Game>) {
     let weak = Rc::downgrade(game);
     let with = move |f: &dyn Fn(&Game)| {
         if let Some(game) = weak.upgrade() {
@@ -2015,7 +1990,7 @@ fn wire(window: &GameWindow, game: &Rc<Game>, bottom_half: bool) {
     let with = Rc::new(with);
     window.on_pointer({
         let with = with.clone();
-        move |u, v, pressed| with(&|g| g.pointer(u, v, pressed, bottom_half))
+        move |u, v, pressed| with(&|g| g.pointer(u, v, pressed))
     });
     window.window().on_close_requested({
         let with = with.clone();
@@ -2238,28 +2213,6 @@ fn flash_for(ui: &GameWindow, text: String, shown_for: Duration) {
     });
 }
 
-/// The middle columns of a frame, without `inset` of its width on each side.
-pub fn inset_columns(rgba: &[u8], width: u32, height: u32, inset: f32) -> (Vec<u8>, u32) {
-    let side = (width as f32 * inset).round() as usize;
-    let (width, height) = (width as usize, height as usize);
-    let kept = width.saturating_sub(side * 2);
-    let mut out = Vec::with_capacity(kept * height * 4);
-    for row in rgba.chunks_exact(width * 4).take(height) {
-        out.extend_from_slice(&row[side * 4..(side + kept) * 4]);
-    }
-    (out, kept as u32)
-}
-
-pub fn split_frame(rgba: &[u8], width: u32, height: u32) -> Option<(&[u8], &[u8], u32)> {
-    let half = height / 2;
-    let split = (width * half * 4) as usize;
-    if half == 0 || rgba.len() < split * 2 {
-        return None;
-    }
-    let (top, bottom) = rgba.split_at(split);
-    Some((top, &bottom[..split], half))
-}
-
 #[cfg(test)]
 mod tests {
     #[test]
@@ -2420,35 +2373,5 @@ mod tests {
         assert_eq!(stepped_volume(5, -1), 0);
         assert_eq!(stepped_volume(73, 1), 80, "lands on the next step");
         assert_eq!(stepped_volume(73, -1), 70);
-    }
-
-    #[test]
-    fn stacked_screens_split_at_half_height() {
-        let (w, h) = (2u32, 4u32);
-        let rgba: Vec<u8> = (0..(w * h * 4) as u8).collect();
-        let (top, bottom, half) = split_frame(&rgba, w, h).unwrap();
-        assert_eq!(half, 2);
-        assert_eq!(top, &rgba[..16]);
-        assert_eq!(bottom, &rgba[16..]);
-        assert!(split_frame(&rgba[..4], 1, 1).is_none());
-    }
-
-    #[test]
-    fn the_3ds_bottom_window_shows_only_the_bottom_screen() {
-        let rgba: Vec<u8> = (0..2)
-            .flat_map(|_| (0..10u8).flat_map(|x| [x; 4]))
-            .collect();
-        let (cut, w) = inset_columns(&rgba, 10, 2, 0.1);
-        assert_eq!(w, 8);
-        assert_eq!(cut.len(), 8 * 2 * 4);
-        assert_eq!(&cut[..4], &[1; 4]);
-        assert_eq!(&cut[28..32], &[8; 4]);
-        assert_eq!(
-            &cut[32..36],
-            &[1; 4],
-            "the second row starts at its own inset"
-        );
-        let (cut, w) = inset_columns(&rgba, 10, 2, 0.0);
-        assert_eq!((cut.as_slice(), w), (rgba.as_slice(), 10));
     }
 }
