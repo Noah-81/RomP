@@ -902,6 +902,10 @@ msgstr "Breitbild"
 msgid "On"
 msgstr "An"
 
+#: crates/romp-app/src/console_settings.rs
+msgid "Internal resolution"
+msgstr "Interne Auflösung"
+
 #: crates/romp-app/src/controllers.rs crates/romp-app/src/mapping.rs
 msgid "Up"
 msgstr "Oben"

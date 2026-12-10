@@ -233,7 +233,20 @@ static CONSOLES: &[Console] = &[
         platform: "3ds",
         core: "azahar",
         vulkan: false,
-        settings: &[],
+        settings: &[Setting {
+            // Azahar takes the plain factor as the option's value, not the "Nx" label it shows.
+            key: "citra_resolution_factor",
+            label: gettext_noop!("Internal resolution"),
+            detail: RESOLUTION_DETAIL,
+            choices: &[
+                choice(gettext_noop!("Native"), "1"),
+                choice("2x", "2"),
+                choice("3x", "3"),
+                choice("4x", "4"),
+                choice("5x", "5"),
+            ],
+            default: 0,
+        }],
     },
     Console {
         name: "Dreamcast",
@@ -390,6 +403,7 @@ mod tests {
             "armsx2" | "pcsx2" => (640, 512),
             "dolphin" => (640, 528),
             "ppsspp" => (480, 272),
+            "azahar" => (400, 240),
             _ => (640, 480),
         }
     }
@@ -414,7 +428,9 @@ mod tests {
     #[test]
     fn every_resolution_choice_fits_the_frame_buffer() {
         for console in CONSOLES {
-            let (max_w, max_h) = if console.vulkan {
+            // The 3DS draws both screens in one frame, wider than a 1080p window even in OpenGL.
+            let frame_buffer = console.vulkan || console.core == "azahar";
+            let (max_w, max_h) = if frame_buffer {
                 (romp_proto::frame::MAX_W, romp_proto::frame::MAX_H)
             } else {
                 (1920, 1080)
@@ -422,11 +438,16 @@ mod tests {
             let Some(setting) = console.settings.first() else {
                 continue;
             };
-            assert_eq!(setting.label, "Resolution", "{}", console.core);
+            let expected = if console.core == "azahar" {
+                "Internal resolution"
+            } else {
+                "Resolution"
+            };
+            assert_eq!(setting.label, expected, "{}", console.core);
             for choice in setting.choices {
                 let (w, h) = output_size(console, choice.value);
                 assert!(w <= max_w, "{} {} is {w} wide", console.core, choice.value);
-                if console.vulkan {
+                if frame_buffer {
                     assert!(h <= max_h, "{} {} is {h} tall", console.core, choice.value);
                 }
             }
@@ -642,6 +663,47 @@ mod tests {
             .contains(&("citra_graphics_api".into(), "OpenGL".into())));
         assert!(choose(&mut chosen, &graphics_key("azahar"), 0));
         assert!(uses_vulkan("azahar", &chosen));
+    }
+
+    #[test]
+    fn the_3ds_internal_resolution_reaches_the_core_and_is_kept() {
+        let console = console_groups(&Chosen::new())
+            .find(|c| c.core == "azahar")
+            .expect("the 3DS is listed in the Consoles part of Settings");
+        let setting = &console.settings[0];
+        assert_eq!(setting.key, "citra_resolution_factor");
+        assert_eq!(
+            setting.choices[setting.default].value, "1",
+            "1x stays the default"
+        );
+
+        // 1x reaches the core wherever the emulator draws, Vulkan or OpenGL.
+        let mut opengl = Chosen::new();
+        if has_graphics_choice("azahar") {
+            assert!(choose(&mut opengl, &graphics_key("azahar"), 1));
+        }
+        for chosen in [Chosen::new(), opengl] {
+            assert!(core_options("azahar", &chosen)
+                .contains(&("citra_resolution_factor".into(), "1".into())));
+        }
+
+        // Every choice reaches the core as the plain factor Azahar expects, and is kept.
+        for (index, choice) in setting.choices.iter().enumerate() {
+            let mut chosen = Chosen::new();
+            assert!(choose(&mut chosen, setting.key, index));
+            assert_eq!(
+                chosen.get(setting.key).map(String::as_str),
+                Some(choice.value),
+                "the choice is kept in the store"
+            );
+            assert!(core_options("azahar", &chosen)
+                .contains(&(setting.key.into(), choice.value.into())));
+        }
+
+        // A stale value falls back to 1x, so a bad value never reaches the core.
+        let mut stale = Chosen::new();
+        stale.insert(setting.key.into(), "99x (bogus)".into());
+        assert!(core_options("azahar", &stale).contains(&(setting.key.into(), "1".into())));
     }
 
     #[test]

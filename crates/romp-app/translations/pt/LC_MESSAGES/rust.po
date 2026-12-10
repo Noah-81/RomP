@@ -902,6 +902,10 @@ msgstr "Widescreen"
 msgid "On"
 msgstr "Ativado"
 
+#: crates/romp-app/src/console_settings.rs
+msgid "Internal resolution"
+msgstr "Resolução interna"
+
 #: crates/romp-app/src/controllers.rs crates/romp-app/src/mapping.rs
 msgid "Up"
 msgstr "Cima"

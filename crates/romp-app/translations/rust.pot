@@ -990,6 +990,10 @@ msgstr ""
 msgid "On"
 msgstr ""
 
+#: crates/romp-app/src/console_settings.rs
+msgid "Internal resolution"
+msgstr ""
+
 #: crates/romp-app/src/controllers.rs crates/romp-app/src/mapping.rs
 msgid "Up"
 msgstr ""
