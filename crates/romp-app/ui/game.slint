@@ -653,6 +653,7 @@ export component GameWindow inherits Window {
     in property <image> frame;
     in property <[NuzlockeMember]> nuzlocke-team;
     in property <bool> nuzlocke-live;
+    in property <bool> nuzlocke-unverified;
     in property <NuzlockeEncounterRow> nuzlocke-encounter;
     in property <int> nuzlocke-encounter-revision;
     in property <float> aspect: 4 / 3;
@@ -755,6 +756,16 @@ export component GameWindow inherits Window {
                 color: #a4d5a8;
                 font-size: 12px;
                 text: @tr("Live");
+            }
+            if root.nuzlocke-unverified: Text {
+                y: parent.height - 16px;
+                width: parent.width;
+                height: 14px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                color: #8a8a8a;
+                font-size: 10px;
+                text: @tr("Not verified");
             }
             if nuzlocke-panel.encounter-height > 0px: NuzlockeEncounterCard {
                 x: 6px;

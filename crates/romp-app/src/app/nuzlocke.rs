@@ -23,6 +23,9 @@ struct Panel {
     rencontre: Option<Encounter>,
     #[serde(default)]
     direct: bool,
+    /// Absent means the Atelier did not say; `false` marks an unverified team.
+    #[serde(default)]
+    verifie: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -228,6 +231,7 @@ async fn show_panel(
     panel: Option<Panel>,
 ) {
     let live = panel.as_ref().is_some_and(|p| p.direct);
+    let unverified = panel.as_ref().is_some_and(|p| p.verifie == Some(false));
     let team = if let Some(mut panel) = panel {
         panel.equipe.truncate(6);
         sprites.load(http, &panel.sprites, &panel.equipe).await;
@@ -266,6 +270,7 @@ async fn show_panel(
             window.set_nuzlocke_team(ModelRc::from(Rc::new(VecModel::from(members))));
         }
         window.set_nuzlocke_live(live);
+        window.set_nuzlocke_unverified(unverified);
     });
 }
 

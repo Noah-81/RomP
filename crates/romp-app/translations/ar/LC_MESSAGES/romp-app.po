@@ -970,3 +970,7 @@ msgstr "فارغة"
 msgid "No picture"
 msgstr "لا توجد صورة"
 
+
+#: crates/romp-app/ui/game.slint
+msgid "Not verified"
+msgstr "غير مُتحقَّق منه"

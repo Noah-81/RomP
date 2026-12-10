@@ -728,9 +728,10 @@ impl Controller {
 
     /// Whether the paired server is the one with an Atelier Pokémon, so the library shows its button.
     fn update_pokemon_workshop_visible(&self) {
-        let visible = self.client.borrow().as_ref().is_some_and(|c| {
-            c.base().as_str().trim_end_matches('/') == POKEMON_WORKSHOP_SERVER
-        });
+        let visible =
+            self.client.borrow().as_ref().is_some_and(|c| {
+                c.base().as_str().trim_end_matches('/') == POKEMON_WORKSHOP_SERVER
+            });
         if let Some(ui) = self.ui() {
             ui.set_pokemon_workshop_visible(visible);
         }

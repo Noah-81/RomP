@@ -994,3 +994,7 @@ msgstr "Vide"
 msgid "No picture"
 msgstr "Aucune image"
 
+
+#: crates/romp-app/ui/game.slint
+msgid "Not verified"
+msgstr "Non vérifié"
