@@ -382,6 +382,9 @@ impl ThreeDs {
         for address in candidates {
             if let Some(team) = read_3ds_party(mem, address) {
                 self.found = Some(address);
+                // While a battle runs, the live HP of the battlers are copied into the
+                // team records; any doubt keeps the overworld team.
+                let team = battle_hp_3ds(mem, game, &team).unwrap_or(team);
                 return Some((code, team));
             }
         }
@@ -461,23 +464,132 @@ fn valid_pk67(record: &[u8]) -> bool {
     if record.len() < PK67_BLOCK || record[..8].iter().all(|&b| b == 0) {
         return false;
     }
-    let ec = u32::from_le_bytes(record[..4].try_into().unwrap());
-    let mut seed = ec;
+    let Some(data) = decrypt_pk67_data(record) else {
+        return false;
+    };
+    let sum = data
+        .chunks_exact(2)
+        .map(|w| u16::from_le_bytes(w.try_into().unwrap()))
+        .fold(0u16, u16::wrapping_add);
+    sum == u16::from_le_bytes(record[6..8].try_into().unwrap())
+}
+
+/// The 224 decrypted box bytes after the 8-byte header, unshuffled per the encryption
+/// constant: record offset 0x08 (species) lands at data offset 0.
+fn decrypt_pk67_data(record: &[u8]) -> Option<[u8; PK67_BLOCK - 8]> {
+    let ec = u32::from_le_bytes(record.get(..4)?.try_into().ok()?);
+    let mut encrypted = [0u8; PK67_BLOCK - 8];
+    xor_keystream(&mut encrypted, ec, record.get(8..PK67_BLOCK)?);
+    let shuffle = ((ec >> 13) & 31) % 24;
     let mut data = [0u8; PK67_BLOCK - 8];
-    for (chunk, src) in data.chunks_exact_mut(2).zip(record[8..].chunks_exact(2)) {
+    for i in 0..4 {
+        let j = POSITIONS[shuffle as usize * 4 + i] as usize;
+        data[i * 56..(i + 1) * 56].copy_from_slice(&encrypted[j * 56..(j + 1) * 56]);
+    }
+    Some(data)
+}
+
+/// XORs u16 words with the games' keystream (LCG seeded with `seed`), in place; symmetric,
+/// so the same call decrypts and re-encrypts. Used for the box data and the 28 stat bytes,
+/// both seeded with the encryption constant (PKHeX PokeCrypto, Atelier gen4.chiffrer).
+fn xor_keystream(out: &mut [u8], seed: u32, input: &[u8]) {
+    let mut seed = seed;
+    for (chunk, src) in out.chunks_exact_mut(2).zip(input.chunks_exact(2)) {
         seed = seed.wrapping_mul(0x41C64E6D).wrapping_add(0x6073);
         let word = u16::from_le_bytes([src[0], src[1]]) ^ (seed >> 16) as u16;
         chunk.copy_from_slice(&word.to_le_bytes());
     }
-    let shuffle = ((ec >> 13) & 31) % 24;
-    let mut sum = 0u16;
-    for i in 0..4 {
-        let j = POSITIONS[shuffle as usize * 4 + i] as usize;
-        for word in data[j * 56..(j + 1) * 56].chunks_exact(2) {
-            sum = sum.wrapping_add(u16::from_le_bytes(word.try_into().unwrap()));
+}
+
+/// The 28 encrypted stat bytes of a party record, decrypted with its encryption constant.
+fn decrypt_pk67_stats(record: &[u8]) -> Option<[u8; PK67_SIZE - PK67_BLOCK]> {
+    let ec = u32::from_le_bytes(record.get(..4)?.try_into().ok()?);
+    let mut stats = [0u8; PK67_SIZE - PK67_BLOCK];
+    xor_keystream(&mut stats, ec, record.get(PK67_BLOCK..PK67_SIZE)?);
+    Some(stats)
+}
+
+/// Live battle HP (Gen 6/7), like the Gen 5 overlay: while a battle runs, the game keeps its
+/// battlers in clear text at the battle bases (souldew gen67.mjs: blocks of `stride` bytes
+/// from each base, { u16 species +4, u16 max HP +6, u16 HP +8, u8 level +0x10, u8 slot +0x11
+/// with 0-5 the player's side }). Each team record is matched to its player-side block by
+/// species and level (Gen 6: the first copy of blocks, the one the on-screen HP bar
+/// follows), and its current HP is copied into the record's encrypted stat block; the box
+/// checksum only covers the box, so it stays valid. Any doubt (Gen 7 flag absent, base
+/// empty, species or level mismatch, HP above max) returns None and the caller sends the
+/// overworld team. No wild encounter is recorded here.
+fn battle_hp_3ds(
+    mem: &mut dyn WatchMemory,
+    game: &NuzlockeLayout3ds,
+    team: &[u8],
+) -> Option<Vec<u8>> {
+    let battle = game.battle.as_ref()?;
+    if game.gen == 7 {
+        // Gen 7 leaves the last battle in memory: the flag says whether one runs.
+        let flag = battle.in_battle?;
+        let mut byte = [0u8; 1];
+        if !mem.read_virtual(flag, &mut byte) || byte[0] == 0 {
+            return None;
         }
     }
-    sum == u16::from_le_bytes(record[6..8].try_into().unwrap())
+    let stride = battle.stride as usize;
+    let blocks = battle.blocks as usize;
+    // Bounded reads, whatever the table says.
+    if !(1..=4096).contains(&stride) || !(1..=64).contains(&blocks) {
+        return None;
+    }
+    let len = stride.checked_mul(blocks)?;
+    let mut region = vec![0u8; len];
+    let max_species = if game.gen >= 7 { 807 } else { 721 };
+    // The player's battlers: (species, level, HP, max HP), across every base.
+    let mut battlers: Vec<(u16, u8, u16, u16)> = Vec::new();
+    for base in &battle.bases {
+        if !mem.read_virtual(*base, &mut region) {
+            continue;
+        }
+        for i in 0..blocks {
+            let at = i * stride;
+            if region[at + 0x11] > 5 {
+                continue;
+            }
+            let species = u16::from_le_bytes(region[at + 4..at + 6].try_into().unwrap());
+            let max_hp = u16::from_le_bytes(region[at + 6..at + 8].try_into().unwrap());
+            let hp = u16::from_le_bytes(region[at + 8..at + 10].try_into().unwrap());
+            let level = region[at + 0x10];
+            if species == 0
+                || species > max_species
+                || max_hp == 0
+                || max_hp > 999
+                || !(1..=100).contains(&level)
+            {
+                continue;
+            }
+            battlers.push((species, level, hp, max_hp));
+        }
+    }
+    let mut patched = team.to_vec();
+    for (index, record) in team.chunks_exact(PK67_SIZE).enumerate() {
+        let data = decrypt_pk67_data(record)?;
+        let species = u16::from_le_bytes(data[..2].try_into().unwrap());
+        let mut stats = decrypt_pk67_stats(record)?;
+        let level = stats[4];
+        let Some(&(_, _, hp, max_hp)) = battlers
+            .iter()
+            .find(|&&(s, l, _, _)| s == species && l == level)
+        else {
+            return None;
+        };
+        if hp > max_hp {
+            return None;
+        }
+        stats[8..10].copy_from_slice(&hp.to_le_bytes());
+        let ec = u32::from_le_bytes(record[..4].try_into().ok()?);
+        let mut encrypted = [0u8; PK67_SIZE - PK67_BLOCK];
+        xor_keystream(&mut encrypted, ec, &stats);
+        patched[index * PK67_SIZE + PK67_BLOCK..(index + 1) * PK67_SIZE]
+            .copy_from_slice(&encrypted);
+    }
+    Some(patched)
 }
 
 /// The team's records at `start` (count at `start - 4`), when the count still fits.
@@ -672,6 +784,7 @@ fn battle_team<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use romp_proto::msg::NuzlockeBattle3ds;
 
     #[test]
     fn reads_platinum_team_and_posts_only_changes() {
@@ -1263,10 +1376,292 @@ mod tests {
                     gen: *gen,
                     teams: equipes.to_vec(),
                     verifie: false,
+                    battle: None,
                 },
             );
         }
         layouts
+    }
+
+    /// A layouts table whose single 3DS game carries a battle structure.
+    fn layouts_3ds_battle(
+        code: &str,
+        gen: u8,
+        equipes: &[u32],
+        battle: NuzlockeBattle3ds,
+    ) -> NuzlockeLayouts {
+        let mut layouts = NuzlockeLayouts::default();
+        layouts.games_3ds.insert(
+            code.to_string(),
+            NuzlockeLayout3ds {
+                game: "X/Y".into(),
+                gen,
+                teams: equipes.to_vec(),
+                verifie: false,
+                battle: Some(battle),
+            },
+        );
+        layouts
+    }
+
+    /// A valid 260-byte PK6/PK7 record (checksum OK) with the given species, level and HP.
+    fn make_pk67(ec: u32, species: u16, level: u8, hp: u16, hp_max: u16) -> Vec<u8> {
+        let mut record = vec![0u8; PK67_SIZE];
+        record[..4].copy_from_slice(&ec.to_le_bytes());
+        let mut data = [0u8; PK67_BLOCK - 8];
+        data[..2].copy_from_slice(&species.to_le_bytes()); // espèce en 0x08
+                                                           // Mélange des 4 blocs selon l'EC avant chiffrement (le keystream est positionnel).
+        let shuffle = ((ec >> 13) & 31) % 24;
+        let mut melange = [0u8; PK67_BLOCK - 8];
+        for i in 0..4 {
+            let j = POSITIONS[shuffle as usize * 4 + i] as usize;
+            melange[j * 56..(j + 1) * 56].copy_from_slice(&data[i * 56..(i + 1) * 56]);
+        }
+        xor_keystream(&mut record[8..PK67_BLOCK], ec, &melange);
+        let sum = data
+            .chunks_exact(2)
+            .map(|w| u16::from_le_bytes([w[0], w[1]]))
+            .fold(0u16, u16::wrapping_add);
+        record[6..8].copy_from_slice(&sum.to_le_bytes());
+        let mut stats = [0u8; PK67_SIZE - PK67_BLOCK];
+        stats[4] = level;
+        stats[8..10].copy_from_slice(&hp.to_le_bytes());
+        stats[10..12].copy_from_slice(&hp_max.to_le_bytes());
+        let mut enc_stats = [0u8; PK67_SIZE - PK67_BLOCK];
+        xor_keystream(&mut enc_stats, ec, &stats);
+        record[PK67_BLOCK..].copy_from_slice(&enc_stats);
+        record
+    }
+
+    /// One battle block: (espèce, PV, PV max, niveau, emplacement), or an empty block.
+    fn battle_block(stride: usize, mon: Option<(u16, u16, u16, u8, u8)>) -> Vec<u8> {
+        let mut block = vec![0u8; stride];
+        if let Some((species, hp, max_hp, level, slot)) = mon {
+            block[4..6].copy_from_slice(&species.to_le_bytes());
+            block[6..8].copy_from_slice(&max_hp.to_le_bytes());
+            block[8..10].copy_from_slice(&hp.to_le_bytes());
+            block[0x10] = level;
+            block[0x11] = slot;
+        }
+        block
+    }
+
+    /// A battle region: one block per entry, in block order.
+    fn battle_region(stride: usize, blocks: &[Option<(u16, u16, u16, u8, u8)>]) -> Vec<u8> {
+        let mut region = Vec::with_capacity(stride * blocks.len());
+        for mon in blocks {
+            region.extend_from_slice(&battle_block(stride, *mon));
+        }
+        region
+    }
+
+    /// The (HP, max HP) of a record's stat block, once decrypted with its EC.
+    fn record_hp_3ds(record: &[u8]) -> (u16, u16) {
+        let stats = decrypt_pk67_stats(record).unwrap();
+        (
+            u16::from_le_bytes(stats[8..10].try_into().unwrap()),
+            u16::from_le_bytes(stats[10..12].try_into().unwrap()),
+        )
+    }
+
+    const Y: &str = "0004000000055E00";
+    const LUNE: &str = "0004000000175E00";
+    const ADRESSE_Y: u32 = 0x08CE1CE8;
+    const ADRESSE_LUNE: u32 = 0x34195E10;
+    const BASE_SAUVAGE_Y: u32 = 0x08203ED0;
+    const BASE_DRESSEUR_Y: u32 = 0x082059E0;
+    const BASE_LUNE: u32 = 0x30002770;
+    const DRAPEAU_LUNE: u32 = 0x341C8CCD;
+
+    fn combat_gen6(bases: &[u32], blocs: u32) -> NuzlockeBattle3ds {
+        NuzlockeBattle3ds {
+            bases: bases.to_vec(),
+            stride: 580,
+            blocks: blocs,
+            in_battle: None,
+            trainer_flag: None,
+        }
+    }
+
+    fn combat_gen7() -> NuzlockeBattle3ds {
+        NuzlockeBattle3ds {
+            bases: vec![BASE_LUNE],
+            stride: 816,
+            blocks: 24,
+            in_battle: Some(DRAPEAU_LUNE),
+            trainer_flag: Some(0x341C8CAC),
+        }
+    }
+
+    #[test]
+    fn gen6_trainer_battle_copies_live_hp_from_the_first_copy() {
+        let record = make_pk67(0x1111_2222, 650, 6, 21, 21);
+        let mut mem = Test3ds::new(0x0004_0000_0005_5E00);
+        plant_3ds_party(&mut mem, ADRESSE_Y, &[&record]);
+        // Combat dresseur : deux copies des combattants, la seconde (blocs 12+) a des PV différents.
+        let mut blocks: Vec<Option<(u16, u16, u16, u8, u8)>> = vec![None; 24];
+        blocks[0] = Some((650, 13, 21, 6, 0)); // premier de l'équipe, côté joueur
+        blocks[1] = Some((136, 10, 15, 4, 12)); // adversaire (emplacement 12)
+        blocks[12] = Some((650, 3, 21, 6, 0)); // seconde copie, PV différents
+        mem.plant(BASE_DRESSEUR_Y, &battle_region(580, &blocks));
+        let layouts = layouts_3ds_battle(
+            Y,
+            6,
+            &[ADRESSE_Y],
+            combat_gen6(&[BASE_SAUVAGE_Y, BASE_DRESSEUR_Y], 24),
+        );
+        let mut watch = Watch::new_3ds(layouts).unwrap();
+        let [team, _] = watch.update(&mut mem, true, false);
+        let Some(RunnerMsg::NuzlockeTeam(Some(team))) = team else {
+            panic!("expected a team packet")
+        };
+        assert_eq!(team.bytes.len(), PK67_SIZE);
+        assert!(valid_pk67(&team.bytes[..PK67_BLOCK]));
+        // La copie que suit l'écran (la première) gagne, pas la seconde.
+        assert_eq!(record_hp_3ds(&team.bytes), (13, 21));
+    }
+
+    #[test]
+    fn a_3ds_battle_patches_each_member_of_a_larger_team() {
+        // Each record is patched in place, whatever its position in a team of several.
+        let first = make_pk67(0x1111_2222, 650, 6, 21, 21);
+        let second = make_pk67(0x3333_4444, 16, 4, 15, 15);
+        let mut mem = Test3ds::new(0x0004_0000_0005_5E00);
+        plant_3ds_party(&mut mem, ADRESSE_Y, &[&first, &second]);
+        let mut blocks: Vec<Option<(u16, u16, u16, u8, u8)>> = vec![None; 24];
+        blocks[0] = Some((650, 13, 21, 6, 0));
+        blocks[1] = Some((16, 2, 15, 4, 1));
+        blocks[2] = Some((136, 10, 15, 4, 12));
+        mem.plant(BASE_DRESSEUR_Y, &battle_region(580, &blocks));
+        let layouts = layouts_3ds_battle(
+            Y,
+            6,
+            &[ADRESSE_Y],
+            combat_gen6(&[BASE_SAUVAGE_Y, BASE_DRESSEUR_Y], 24),
+        );
+        let mut watch = Watch::new_3ds(layouts).unwrap();
+        let [team, _] = watch.update(&mut mem, true, false);
+        let Some(RunnerMsg::NuzlockeTeam(Some(team))) = team else {
+            panic!("expected a team packet")
+        };
+        assert_eq!(team.bytes.len(), 2 * PK67_SIZE);
+        assert_eq!(record_hp_3ds(&team.bytes[..PK67_SIZE]), (13, 21));
+        assert_eq!(record_hp_3ds(&team.bytes[PK67_SIZE..]), (2, 15));
+    }
+
+    #[test]
+    fn gen6_wild_battle_uses_the_wild_base_and_kos_read_as_zero() {
+        let record = make_pk67(0x3333_4444, 25, 5, 17, 17);
+        let mut mem = Test3ds::new(0x0004_0000_0005_5E00);
+        plant_3ds_party(&mut mem, ADRESSE_Y, &[&record]);
+        let mut blocks: Vec<Option<(u16, u16, u16, u8, u8)>> = vec![None; 12];
+        blocks[0] = Some((25, 0, 17, 5, 0)); // KO
+        mem.plant(BASE_SAUVAGE_Y, &battle_region(580, &blocks));
+        let layouts = layouts_3ds_battle(
+            Y,
+            6,
+            &[ADRESSE_Y],
+            combat_gen6(&[BASE_SAUVAGE_Y, BASE_DRESSEUR_Y], 12),
+        );
+        let mut watch = Watch::new_3ds(layouts).unwrap();
+        let [team, _] = watch.update(&mut mem, true, false);
+        let Some(RunnerMsg::NuzlockeTeam(Some(team))) = team else {
+            panic!("expected a team packet")
+        };
+        assert_eq!(record_hp_3ds(&team.bytes), (0, 17));
+        // Hors combat (bases vides), l'équipe hors combat est envoyée sans modification.
+        mem.plant(BASE_SAUVAGE_Y, &battle_region(580, &[None; 12]));
+        let [team, _] = watch.update(&mut mem, true, false);
+        let Some(RunnerMsg::NuzlockeTeam(Some(team))) = team else {
+            panic!("expected a team packet")
+        };
+        assert_eq!(team.bytes, record);
+    }
+
+    #[test]
+    fn gen7_battle_needs_the_flag_and_copies_live_hp() {
+        let record = make_pk67(0x5555_6666, 722, 5, 20, 20);
+        let mut mem = Test3ds::new(0x0004_0000_0017_5E00);
+        plant_3ds_party(&mut mem, ADRESSE_LUNE, &[&record]);
+        let mut blocks: Vec<Option<(u16, u16, u16, u8, u8)>> = vec![None; 24];
+        blocks[0] = Some((722, 9, 20, 5, 0));
+        blocks[12] = Some((300, 8, 12, 3, 12)); // adversaire sauvage
+        mem.plant(BASE_LUNE, &battle_region(816, &blocks));
+        mem.plant(DRAPEAU_LUNE, &[1]);
+        let layouts = layouts_3ds_battle(LUNE, 7, &[ADRESSE_LUNE], combat_gen7());
+        let mut watch = Watch::new_3ds(layouts).unwrap();
+        let [team, _] = watch.update(&mut mem, true, false);
+        let Some(RunnerMsg::NuzlockeTeam(Some(team))) = team else {
+            panic!("expected a team packet")
+        };
+        assert!(valid_pk67(&team.bytes[..PK67_BLOCK]));
+        assert_eq!(record_hp_3ds(&team.bytes), (9, 20));
+        // Drapeau absent : retour à l'équipe hors combat (PV de la fiche inchangés).
+        mem.plant(DRAPEAU_LUNE, &[0]);
+        let [team, _] = watch.update(&mut mem, true, false);
+        let Some(RunnerMsg::NuzlockeTeam(Some(team))) = team else {
+            panic!("expected a team packet")
+        };
+        assert_eq!(team.bytes, record);
+    }
+
+    #[test]
+    fn gen6_gen7_doubt_falls_back_to_the_overworld_team() {
+        let record = make_pk67(0x7777_8888, 650, 6, 21, 21);
+        let layouts = layouts_3ds_battle(
+            Y,
+            6,
+            &[ADRESSE_Y],
+            combat_gen6(&[BASE_SAUVAGE_Y, BASE_DRESSEUR_Y], 12),
+        );
+        let team = record.clone();
+        let mut mem = Test3ds::new(0x0004_0000_0005_5E00);
+        plant_3ds_party(&mut mem, ADRESSE_Y, &[&record]);
+        let base_vide = battle_region(580, &[None; 12]);
+        let bloc = |mon| {
+            battle_region(
+                580,
+                &[
+                    Some(mon),
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                ],
+            )
+        };
+        // Base vide.
+        mem.plant(BASE_DRESSEUR_Y, &base_vide);
+        assert!(battle_hp_3ds(&mut mem, &layouts.games_3ds[Y], &team).is_none());
+        // Espèce qui ne concorde pas.
+        mem.plant(BASE_DRESSEUR_Y, &bloc((653, 13, 21, 6, 0)));
+        assert!(battle_hp_3ds(&mut mem, &layouts.games_3ds[Y], &team).is_none());
+        // Niveau qui ne concorde pas.
+        mem.plant(BASE_DRESSEUR_Y, &bloc((650, 13, 21, 7, 0)));
+        assert!(battle_hp_3ds(&mut mem, &layouts.games_3ds[Y], &team).is_none());
+        // PV au-dessus du max.
+        mem.plant(BASE_DRESSEUR_Y, &bloc((650, 25, 21, 6, 0)));
+        assert!(battle_hp_3ds(&mut mem, &layouts.games_3ds[Y], &team).is_none());
+        // Bloc joueur ailleurs que les emplacements 0 à 5 : ignoré, donc aucun match.
+        mem.plant(BASE_DRESSEUR_Y, &bloc((650, 13, 21, 6, 12)));
+        assert!(battle_hp_3ds(&mut mem, &layouts.games_3ds[Y], &team).is_none());
+        // Données valides : la copie a lieu, checksum du bloc conservée.
+        mem.plant(BASE_DRESSEUR_Y, &bloc((650, 13, 21, 6, 0)));
+        let patched = battle_hp_3ds(&mut mem, &layouts.games_3ds[Y], &team).unwrap();
+        assert!(valid_pk67(&patched[..PK67_BLOCK]));
+        assert_eq!(record_hp_3ds(&patched), (13, 21));
+        // Gen 7 sans drapeau renseigné : doute.
+        let layouts7 = layouts_3ds_battle(LUNE, 7, &[ADRESSE_LUNE], combat_gen7());
+        let mut mem7 = Test3ds::new(0x0004_0000_0017_5E00);
+        plant_3ds_party(&mut mem7, ADRESSE_LUNE, &[&record]);
+        assert!(battle_hp_3ds(&mut mem7, &layouts7.games_3ds[LUNE], &team).is_none());
     }
 
     #[test]

@@ -89,6 +89,29 @@ pub struct NuzlockeLayout3ds {
     #[serde(rename = "equipes")]
     pub teams: Vec<u32>,
     pub verifie: bool,
+    /// The in-battle structure, for live HP during battles. `default` keeps older
+    /// jeux_direct.json files (without this field) loadable; older runners ignore the
+    /// unknown field in newer files.
+    #[serde(rename = "combat", default)]
+    pub battle: Option<NuzlockeBattle3ds>,
+}
+
+/// Where a Gen 6/7 battle keeps its battlers in clear text: `bases` battle bases (wild then
+/// trainer in Gen 6, a single shared base in Gen 7), each read as `blocks` blocks of `stride`
+/// bytes with { u16 species +4, u16 max HP +6, u16 HP +8, u8 level +0x10, u8 slot +0x11
+/// (0-5 the player's side) }. Gen 7 also has two flags, because the last battle stays in
+/// memory: `in_battle` must be non-zero while a battle runs.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NuzlockeBattle3ds {
+    pub bases: Vec<u32>,
+    #[serde(rename = "pas")]
+    pub stride: u32,
+    #[serde(rename = "blocs")]
+    pub blocks: u32,
+    #[serde(rename = "en_combat", default)]
+    pub in_battle: Option<u32>,
+    #[serde(rename = "combat_dresseur", default)]
+    pub trainer_flag: Option<u32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -287,8 +310,12 @@ mod tests {
         let json = r#"{
             "jeux": {}, "familles": {},
             "jeux_3ds": {
-                "0004000000055E00": {"jeu": "X/Y", "gen": 6, "equipes": [147725544, 147725560], "verifie": true},
-                "0004000000175E00": {"jeu": "Soleil/Lune", "gen": 7, "equipes": [874077712], "verifie": false}
+                "0004000000055E00": {"jeu": "X/Y", "gen": 6, "equipes": [147725544, 147725560], "verifie": true,
+                    "combat": {"bases": [136330960, 136337888], "pas": 580, "blocs": 12,
+                               "en_combat": null, "combat_dresseur": null}},
+                "0004000000175E00": {"jeu": "Soleil/Lune", "gen": 7, "equipes": [874077712], "verifie": false,
+                    "combat": {"bases": [805316464], "pas": 816, "blocs": 24,
+                               "en_combat": 874286285, "combat_dresseur": 874286252}}
             }
         }"#;
         let layouts: NuzlockeLayouts = serde_json::from_str(json).unwrap();
@@ -298,11 +325,36 @@ mod tests {
             (y.game.as_str(), y.gen, y.teams.as_slice(), y.verifie),
             ("X/Y", 6u8, [0x08CE1CE8u32, 0x08CE1CF8].as_slice(), true)
         );
-        assert!(!layouts.games_3ds["0004000000175E00"].verifie);
+        assert_eq!(
+            y.battle,
+            Some(NuzlockeBattle3ds {
+                bases: vec![0x08203ED0, 0x082059E0],
+                stride: 580,
+                blocks: 12,
+                in_battle: None,
+                trainer_flag: None,
+            })
+        );
+        let moon = &layouts.games_3ds["0004000000175E00"];
+        assert!(!moon.verifie);
+        assert_eq!(
+            moon.battle,
+            Some(NuzlockeBattle3ds {
+                bases: vec![0x30002770],
+                stride: 816,
+                blocks: 24,
+                in_battle: Some(0x341C8CCD),
+                trainer_flag: Some(0x341C8CAC),
+            })
+        );
         // An older jeux_direct.json, without jeux_3ds, still loads.
         let old = r#"{"jeux": {}, "familles": {}}"#;
         let layouts: NuzlockeLayouts = serde_json::from_str(old).unwrap();
         assert!(layouts.games_3ds.is_empty());
+        // An older entry, without combat, still loads (battle = None).
+        let old_entry = r#"{"jeu": "X/Y", "gen": 6, "equipes": [147725544], "verifie": true}"#;
+        let entry: NuzlockeLayout3ds = serde_json::from_str(old_entry).unwrap();
+        assert_eq!(entry.battle, None);
     }
 
     #[test]
@@ -333,6 +385,7 @@ mod tests {
                 gen: 6,
                 teams: vec![0x08CE1CE8],
                 verifie: true,
+                battle: None,
             },
         );
         let bytes = postcard::to_stdvec(&AppMsg::WatchNuzlocke(layouts)).unwrap();
