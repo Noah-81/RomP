@@ -1616,3 +1616,7 @@ msgstr "Le téléchargement du disque dur Xbox ne correspond pas à sa somme de 
 #: crates/romp-app/src/app/nuzlocke.rs
 msgid "{partner} of {player} died: {pokemon} must be removed"
 msgstr "{partner} de {player} est mort : {pokemon} doit être retiré"
+
+#: crates/romp-app/src/app/nuzlocke.rs
+msgid "horde"
+msgstr "Horde"

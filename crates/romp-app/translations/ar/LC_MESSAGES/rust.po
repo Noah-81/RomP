@@ -1648,3 +1648,7 @@ msgstr "تنزيل القرص الصلب لـ Xbox لم يجتز فحص السل
 #: crates/romp-app/src/app/nuzlocke.rs
 msgid "{partner} of {player} died: {pokemon} must be removed"
 msgstr "{partner} الخاص بـ {player} قد مات: يجب إزالة {pokemon}"
+
+#: crates/romp-app/src/app/nuzlocke.rs
+msgid "horde"
+msgstr "هورد"

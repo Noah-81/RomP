@@ -1739,3 +1739,7 @@ msgstr ""
 #: crates/romp-app/src/xemu.rs
 msgid "The Xbox hard disk download did not match its checksum"
 msgstr ""
+
+#: crates/romp-app/src/app/nuzlocke.rs
+msgid "horde"
+msgstr ""

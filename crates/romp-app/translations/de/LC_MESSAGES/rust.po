@@ -1616,3 +1616,7 @@ msgstr "Der Download der Xbox-Festplatte stimmt nicht mit seiner Prüfsumme übe
 #: crates/romp-app/src/app/nuzlocke.rs
 msgid "{partner} of {player} died: {pokemon} must be removed"
 msgstr "{partner} von {player} ist gestorben: {pokemon} muss entfernt werden"
+
+#: crates/romp-app/src/app/nuzlocke.rs
+msgid "horde"
+msgstr "Horde"

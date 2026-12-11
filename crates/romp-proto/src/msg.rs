@@ -94,6 +94,13 @@ pub struct NuzlockeLayout3ds {
     /// unknown field in newer files.
     #[serde(rename = "combat", default)]
     pub battle: Option<NuzlockeBattle3ds>,
+    /// The current zone's u16 virtual address, for wild encounters. `default` keeps older
+    /// jeux_direct.json files loadable; older runners ignore the unknown field.
+    #[serde(rename = "zone", default)]
+    pub zone: Option<u32>,
+    /// Gen 7 only: the battle type byte's address, 0 for a wild battle. Same compatibility.
+    #[serde(rename = "type_combat", default)]
+    pub type_combat: Option<u32>,
 }
 
 /// Where a Gen 6/7 battle keeps its battlers in clear text: `bases` battle bases (wild then
@@ -149,12 +156,25 @@ pub struct NuzlockeTeam {
     pub bytes: Vec<u8>,
 }
 
+/// One wild opponent of a 3DS battle, as the Atelier's horde format wants it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NuzlockeAdversaire {
+    pub national: u16,
+    pub niveau: u8,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NuzlockeEncounter {
     pub team: NuzlockeTeam,
     pub opponent: Vec<u8>,
     pub map: u16,
     pub parent_map: u16,
+    /// 3DS only: the wild opponents as (national, level), one to five (a horde sends them
+    /// all; a SOS battle sends only the first). When set, `opponent` stays empty and
+    /// `map` is the zone number. `default` keeps older runners' messages (without this
+    /// field) loadable; older apps ignore the unknown trailing field.
+    #[serde(default)]
+    pub adversaires: Option<Vec<NuzlockeAdversaire>>,
 }
 
 /// One achievement as a list shows it.
@@ -311,9 +331,11 @@ mod tests {
             "jeux": {}, "familles": {},
             "jeux_3ds": {
                 "0004000000055E00": {"jeu": "X/Y", "gen": 6, "equipes": [147725544, 147725560], "verifie": true,
+                    "zone": 135801068,
                     "combat": {"bases": [136330960, 136337888], "pas": 580, "blocs": 12,
                                "en_combat": null, "combat_dresseur": null}},
                 "0004000000175E00": {"jeu": "Soleil/Lune", "gen": 7, "equipes": [874077712], "verifie": false,
+                    "zone": 874003654, "type_combat": 874286252,
                     "combat": {"bases": [805316464], "pas": 816, "blocs": 24,
                                "en_combat": 874286285, "combat_dresseur": 874286252}}
             }
@@ -325,6 +347,8 @@ mod tests {
             (y.game.as_str(), y.gen, y.teams.as_slice(), y.verifie),
             ("X/Y", 6u8, [0x08CE1CE8u32, 0x08CE1CF8].as_slice(), true)
         );
+        assert_eq!(y.zone, Some(0x081828EC));
+        assert_eq!(y.type_combat, None);
         assert_eq!(
             y.battle,
             Some(NuzlockeBattle3ds {
@@ -337,6 +361,8 @@ mod tests {
         );
         let moon = &layouts.games_3ds["0004000000175E00"];
         assert!(!moon.verifie);
+        assert_eq!(moon.zone, Some(0x34183CC6));
+        assert_eq!(moon.type_combat, Some(0x341C8CAC));
         assert_eq!(
             moon.battle,
             Some(NuzlockeBattle3ds {
@@ -351,10 +377,54 @@ mod tests {
         let old = r#"{"jeux": {}, "familles": {}}"#;
         let layouts: NuzlockeLayouts = serde_json::from_str(old).unwrap();
         assert!(layouts.games_3ds.is_empty());
-        // An older entry, without combat, still loads (battle = None).
+        // An older entry, without combat/zone/type_combat, still loads.
         let old_entry = r#"{"jeu": "X/Y", "gen": 6, "equipes": [147725544], "verifie": true}"#;
         let entry: NuzlockeLayout3ds = serde_json::from_str(old_entry).unwrap();
         assert_eq!(entry.battle, None);
+        assert_eq!(entry.zone, None);
+        assert_eq!(entry.type_combat, None);
+    }
+
+    #[test]
+    fn an_encounter_with_adversaires_round_trips_and_older_ones_stay_loadable() {
+        let encounter = NuzlockeEncounter {
+            team: NuzlockeTeam {
+                code: "0004000000055E00".into(),
+                bytes: vec![1, 2, 3],
+            },
+            opponent: Vec::new(),
+            map: 259,
+            parent_map: 0,
+            adversaires: Some(vec![
+                NuzlockeAdversaire {
+                    national: 16,
+                    niveau: 3,
+                },
+                NuzlockeAdversaire {
+                    national: 519,
+                    niveau: 4,
+                },
+            ]),
+        };
+        let bytes =
+            postcard::to_stdvec(&RunnerMsg::NuzlockeEncounter(Some(encounter.clone()))).unwrap();
+        let back: RunnerMsg = postcard::from_bytes(&bytes).unwrap();
+        assert_eq!(back, RunnerMsg::NuzlockeEncounter(Some(encounter)));
+        // A DS encounter (adversaires = None) round-trips the same way, and an older app
+        // reading the new message simply leaves the trailing field unread.
+        let ds = NuzlockeEncounter {
+            team: NuzlockeTeam {
+                code: "CPUF".into(),
+                bytes: vec![9],
+            },
+            opponent: vec![7; 236],
+            map: 343,
+            parent_map: 343,
+            adversaires: None,
+        };
+        let bytes = postcard::to_stdvec(&RunnerMsg::NuzlockeEncounter(Some(ds.clone()))).unwrap();
+        let back: RunnerMsg = postcard::from_bytes(&bytes).unwrap();
+        assert_eq!(back, RunnerMsg::NuzlockeEncounter(Some(ds)));
     }
 
     #[test]
@@ -386,6 +456,8 @@ mod tests {
                 teams: vec![0x08CE1CE8],
                 verifie: true,
                 battle: None,
+                zone: Some(0x081828EC),
+                type_combat: None,
             },
         );
         let bytes = postcard::to_stdvec(&AppMsg::WatchNuzlocke(layouts)).unwrap();

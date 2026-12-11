@@ -1616,3 +1616,7 @@ msgstr "La descarga del disco duro de Xbox no coincide con su suma de comprobaci
 #: crates/romp-app/src/app/nuzlocke.rs
 msgid "{partner} of {player} died: {pokemon} must be removed"
 msgstr "{partner} de {player} ha muerto: {pokemon} debe retirarse"
+
+#: crates/romp-app/src/app/nuzlocke.rs
+msgid "horde"
+msgstr "horda"

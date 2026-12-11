@@ -1,5 +1,6 @@
 use romp_proto::msg::{
-    NuzlockeEncounter, NuzlockeLayout, NuzlockeLayout3ds, NuzlockeLayouts, NuzlockeTeam, RunnerMsg,
+    NuzlockeAdversaire, NuzlockeEncounter, NuzlockeLayout, NuzlockeLayout3ds, NuzlockeLayouts,
+    NuzlockeTeam, RunnerMsg,
 };
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -59,12 +60,23 @@ struct Encounters {
     active_pid: Option<u32>,
 }
 
+/// The 3DS wild-battle tracking: the opponents seen when the current battle opened
+/// (a SOS ally joining later must not replace them), the (zone, opponents) awaiting a
+/// second stable read, and whether this battle's encounter was already sent.
+#[derive(Default)]
+struct Encounters3ds {
+    candidate: Option<(u16, Vec<NuzlockeAdversaire>)>,
+    opening: Option<Vec<NuzlockeAdversaire>>,
+    sent: bool,
+}
+
 pub struct Watch {
     code: String,
     source: Source,
     next_read: Instant,
     previous: Vec<u8>,
     encounters: Encounters,
+    encounters_3ds: Encounters3ds,
 }
 
 /// Where the team comes from: a known layout, a team searched in main RAM, or the 3DS
@@ -162,6 +174,7 @@ impl Watch {
             next_read: Instant::now(),
             previous: Vec::new(),
             encounters: Encounters::default(),
+            encounters_3ds: Encounters3ds::default(),
         }
     }
 
@@ -174,10 +187,21 @@ impl Watch {
     }
 
     pub fn encounter_due(&mut self) -> bool {
-        let Source::Known(layout) = &self.source else {
-            return false;
+        // DS: a known layout with a trainer-ID address (Gen 4, or Gen 5 with its battle
+        // table); 3DS: any watch, the per-game battle data decides at read time.
+        let worth = match &self.source {
+            Source::Known(layout) => {
+                layout.opponent_trainer.is_some()
+                    && match layout.gen {
+                        4 => true,
+                        5 => layout.battle_table.is_some(),
+                        _ => false,
+                    }
+            }
+            Source::ThreeDs(_) => true,
+            Source::Detect(_) => false,
         };
-        if layout.gen != 4 || layout.opponent_trainer.is_none() {
+        if !worth {
             return false;
         }
         // Count emulated frames so a short fight at x3 still gets sampled.
@@ -192,7 +216,7 @@ impl Watch {
         encounter_due: bool,
     ) -> [Option<RunnerMsg>; 2] {
         if self.is_3ds() {
-            return self.update_3ds(mem, team_due);
+            return self.update_3ds(mem, team_due, encounter_due);
         }
         let Some(ram) = mem.ram() else {
             return [None, None];
@@ -218,24 +242,35 @@ impl Watch {
         }
         let team = team_due.then(|| self.update_team(team_bytes)).flatten();
         let encounter = (encounter_due && known)
-            .then(|| self.update_encounter(ram, battle))
+            .then(|| self.update_encounter(ram, battle, team_bytes))
             .flatten();
         [team, encounter]
     }
 
-    /// The 3DS team, once a second like the DS reads. Any doubt (unknown title, no
-    /// candidate address validating) sends nothing at all, not even an emptying.
-    fn update_3ds(&mut self, mem: &mut dyn WatchMemory, team_due: bool) -> [Option<RunnerMsg>; 2] {
+    /// The 3DS team, once a second like the DS reads, and the wild encounter while a
+    /// battle runs. Any doubt (unknown title, no candidate address validating) sends
+    /// nothing at all, not even an emptying.
+    fn update_3ds(
+        &mut self,
+        mem: &mut dyn WatchMemory,
+        team_due: bool,
+        encounter_due: bool,
+    ) -> [Option<RunnerMsg>; 2] {
+        // An encounter packet carries the team, so the party is read on encounter
+        // frames too, but only posted when the once-a-second team read is due.
         let read = match &mut self.source {
-            Source::ThreeDs(tds) => tds.update(mem, team_due),
+            Source::ThreeDs(tds) => tds.update(mem, team_due || encounter_due),
             _ => None,
         };
         let Some((code, team)) = read else {
             return [None, None];
         };
         self.code = code;
-        let team = team_due.then(|| self.update_team(&team)).flatten();
-        [team, None]
+        let team_msg = team_due.then(|| self.update_team(&team)).flatten();
+        let encounter = encounter_due
+            .then(|| self.update_encounter_3ds(mem, &team))
+            .flatten();
+        [team_msg, encounter]
     }
 
     fn update_team(&mut self, team: &[u8]) -> Option<RunnerMsg> {
@@ -248,29 +283,110 @@ impl Watch {
         ))
     }
 
-    fn update_encounter(&mut self, ram: &[u8], battle: Option<Battle<'_>>) -> Option<RunnerMsg> {
+    fn update_encounter(
+        &mut self,
+        ram: &[u8],
+        battle: Option<Battle<'_>>,
+        team: &[u8],
+    ) -> Option<RunnerMsg> {
         let Source::Known(layout) = &self.source else {
             return None;
         };
         let layout = *layout;
-        let wild = battle.and_then(|battle| {
-            let key = battle.wild_key(ram.get(..RAM_SIZE)?, layout)?;
-            Some((key, battle))
-        });
-        let key = wild.map(|(key, _)| key);
+        // Gen 5 reads the wild opponent through the battle table (its layout has no fixed
+        // opponent address); Gen 4 uses the battle copy the layout names.
+        let wild = if layout.gen == 5 {
+            gen5_wild(ram, layout, team).map(|(key, opponent)| (key, opponent.to_vec()))
+        } else {
+            battle.and_then(|battle| {
+                let key = battle.wild_key(ram.get(..RAM_SIZE)?, layout)?;
+                Some((key, battle.opponent.to_vec()))
+            })
+        };
+        let key = wild.as_ref().map(|(key, _)| *key);
         let previous = std::mem::replace(&mut self.encounters.candidate, key);
         if key != previous || key.map(|key| key.pid) == self.encounters.active_pid {
             return None;
         }
         // Wait for two matching reads (PID and zone) to avoid recording the previous opponent at battle startup.
         self.encounters.active_pid = key.map(|key| key.pid);
-        Some(RunnerMsg::NuzlockeEncounter(wild.map(|(key, battle)| {
+        Some(RunnerMsg::NuzlockeEncounter(wild.map(|(key, opponent)| {
             NuzlockeEncounter {
-                team: self.team_packet(battle.team),
-                opponent: battle.opponent.to_vec(),
+                team: self.team_packet(team),
+                opponent,
                 map: key.map,
                 parent_map: key.parent_map,
+                adversaires: None,
             }
+        })))
+    }
+
+    /// A 3DS wild battle in progress, confirmed on two stable reads: the opponents are
+    /// memorized when the battle opens (a SOS ally joining later never replaces them,
+    /// and a horde sends all of its members), the zone is read at its address, and one
+    /// encounter is sent per battle.
+    fn update_encounter_3ds(
+        &mut self,
+        mem: &mut dyn WatchMemory,
+        team: &[u8],
+    ) -> Option<RunnerMsg> {
+        let Source::ThreeDs(tds) = &self.source else {
+            return None;
+        };
+        let title = mem.title_id();
+        if title == 0 {
+            self.encounters_3ds = Encounters3ds::default();
+            return None;
+        }
+        let code = format!("{title:016X}");
+        let Some(game) = tds.games.get(&code) else {
+            self.encounters_3ds = Encounters3ds::default();
+            return None;
+        };
+        match wild_battle_3ds(mem, game) {
+            Some(opponents) => {
+                // A SOS ally only adds to the opening; an opening Pokémon gone from the
+                // blocks means another battle replaced it without a frame outside battle.
+                let same_battle = self
+                    .encounters_3ds
+                    .opening
+                    .as_ref()
+                    .is_some_and(|opening| opponents.contains(&opening[0]));
+                if !same_battle {
+                    self.encounters_3ds = Encounters3ds::default();
+                    self.encounters_3ds.opening = Some(opponents);
+                    self.encounters_3ds.sent = false;
+                }
+            }
+            None => {
+                self.encounters_3ds = Encounters3ds::default();
+                return None;
+            }
+        }
+        if self.encounters_3ds.sent {
+            return None;
+        }
+        let zone_addr = game.zone?;
+        let mut zone = [0u8; 2];
+        if !mem.read_virtual(zone_addr, &mut zone) {
+            return None;
+        }
+        let zone = u16::from_le_bytes(zone);
+        let Some(opening) = self.encounters_3ds.opening.clone() else {
+            return None;
+        };
+        let key = (zone, opening.clone());
+        let previous = std::mem::replace(&mut self.encounters_3ds.candidate, Some(key.clone()));
+        if previous != Some(key) {
+            return None;
+        }
+        self.encounters_3ds.sent = true;
+        Some(RunnerMsg::NuzlockeEncounter(Some(NuzlockeEncounter {
+            team: self.team_packet(team),
+            opponent: Vec::new(),
+            map: zone,
+            parent_map: 0,
+            adversaires: Some(opening),
         })))
     }
 
@@ -742,6 +858,122 @@ fn gen5_battle_hp(ram: &[u8], layout: NuzlockeLayout, team: &[u8]) -> Option<Vec
         seen += 1;
     }
     (seen > 0).then_some(patched)
+}
+
+/// A Gen 5 wild battle candidate: battle signature present, trainer ID 0, the player's
+/// BattleMon (table+0) naming a PK5 whose PID is in the overworld team (this rejects the
+/// capture demo, whose scripted Pokémon is not on the field), and the opponent's PK5
+/// (table+0x1C -> BattleMon -> PK5 at +0) valid per its checksum. Returns the encounter key
+/// and the opponent's 220 bytes.
+fn gen5_wild<'a>(
+    ram: &'a [u8],
+    layout: NuzlockeLayout,
+    team: &[u8],
+) -> Option<(EncounterKey, &'a [u8])> {
+    let ram = ram.get(..RAM_SIZE)?;
+    let status = half_word(ram, layout.battle_status?)?;
+    if !matches!(status, 0x2100 | 0x2101 | 0xF7F3) {
+        return None;
+    }
+    if half_word(ram, layout.opponent_trainer?)? != 0 {
+        return None;
+    }
+    let table = layout.battle_table?;
+    // The player's BattleMon points at its PK5; the PID must be one of the team's.
+    let player_bmon = word(ram, table)?.checked_sub(RAM_BASE)?;
+    let player_pk5 = word(ram, player_bmon)?.checked_sub(RAM_BASE)?;
+    let pid = word(ram, player_pk5)?;
+    if !team
+        .chunks_exact(GEN5_RECORD_SIZE)
+        .any(|record| record[..4] == pid.to_le_bytes())
+    {
+        return None;
+    }
+    // In a single battle, the first opponent sits at table+0x1C.
+    let foe_bmon = word(ram, table.checked_add(0x1C)?)?.checked_sub(RAM_BASE)?;
+    let foe_pk5 = word(ram, foe_bmon)?.checked_sub(RAM_BASE)?;
+    let opponent = ram.get(foe_pk5 as usize..)?.get(..GEN5_RECORD_SIZE)?;
+    // The game can temporarily decrypt records in place between emulated frames.
+    if opponent[4..6] != [0, 0] || !valid_record(opponent) {
+        return None;
+    }
+    Some((
+        EncounterKey {
+            pid: word(opponent, 0)?,
+            map: half_word(ram, layout.map?)?,
+            parent_map: half_word(ram, layout.parent_map?)?,
+        },
+        opponent,
+    ))
+}
+
+/// The wild opponents of a 3DS battle in progress (souldewapp/souldew, GPL-3.0, gen67.mjs
+/// and addresses.json): Gen 6 reads the wild base only, which a trainer battle leaves
+/// without valid battlers; Gen 7 also requires the in-battle flag and a battle type of 0.
+/// The opponents are the battle blocks with slot 12 to 17 ({ u16 species +4, u8 level
+/// +0x10 }), one per slot, five at most (a horde).
+fn wild_battle_3ds(
+    mem: &mut dyn WatchMemory,
+    game: &NuzlockeLayout3ds,
+) -> Option<Vec<NuzlockeAdversaire>> {
+    let battle = game.battle.as_ref()?;
+    let stride = battle.stride as usize;
+    let blocks = battle.blocks as usize;
+    // Bounded reads, whatever the table says.
+    if !(1..=4096).contains(&stride) || !(1..=64).contains(&blocks) {
+        return None;
+    }
+    let base = *battle.bases.first()?;
+    if game.gen == 7 {
+        // Gen 7 leaves the last battle in memory: the flag says whether one runs, and
+        // the type byte says whether it is a trainer's (0 = wild).
+        let mut byte = [0u8; 1];
+        let flag = battle.in_battle?;
+        if !mem.read_virtual(flag, &mut byte) || byte[0] == 0 {
+            return None;
+        }
+        let type_addr = game.type_combat.or(battle.trainer_flag)?;
+        if !mem.read_virtual(type_addr, &mut byte) || byte[0] != 0 {
+            return None;
+        }
+    }
+    let len = stride.checked_mul(blocks)?;
+    let mut region = vec![0u8; len];
+    if !mem.read_virtual(base, &mut region) {
+        return None;
+    }
+    let max_species = if game.gen >= 7 { 807 } else { 721 };
+    let mut by_slot: BTreeMap<u8, NuzlockeAdversaire> = BTreeMap::new();
+    for i in 0..blocks {
+        let at = i * stride;
+        let slot = region[at + 0x11];
+        if !(12..=17).contains(&slot) {
+            continue;
+        }
+        let species = u16::from_le_bytes(region[at + 4..at + 6].try_into().unwrap());
+        let max_hp = u16::from_le_bytes(region[at + 6..at + 8].try_into().unwrap());
+        let hp = u16::from_le_bytes(region[at + 8..at + 10].try_into().unwrap());
+        let level = region[at + 0x10];
+        if species == 0
+            || species > max_species
+            || max_hp == 0
+            || max_hp > 999
+            || hp > max_hp
+            || !(1..=100).contains(&level)
+        {
+            continue;
+        }
+        by_slot.entry(slot).or_insert(NuzlockeAdversaire {
+            national: species,
+            niveau: level,
+        });
+    }
+    let adversaires: Vec<NuzlockeAdversaire> = by_slot.into_values().collect();
+    // A horde holds five Pokémon at most; anything else is a doubt.
+    match adversaires.len() {
+        1..=5 => Some(adversaires),
+        _ => None,
+    }
 }
 
 /// The team tail (from 0x88) is XOR-encrypted with a keystream seeded by the PID; the
@@ -1266,6 +1498,348 @@ mod tests {
         assert!(gen5_battle_hp(&ram, layout, team).is_none());
     }
 
+    /// A full Gen 5 encounter layout: fixed team, signature, battle table, trainer ID
+    /// and both maps, like the IRBF entry of jeux_direct.json.
+    fn gen5_encounter_layout() -> NuzlockeLayout {
+        NuzlockeLayout {
+            gen: 5,
+            pointer: None,
+            offset: None,
+            team: 0x1000,
+            battle_status: Some(0x30),
+            battle_team: None,
+            opponent: None,
+            opponent_trainer: Some(0x50),
+            map: Some(0x52),
+            parent_map: Some(0x54),
+            battle_table: Some(0x40),
+        }
+    }
+
+    /// A Gen 5 battle scene for the encounter tests: signature, trainer ID, maps, and a
+    /// pointer table whose slot 0 is the player's BattleMon (PK5 at `src_joueur`, PID
+    /// `pid_joueur`) and slot 0x1C the opponent's (PK5 at `src_adverse`).
+    fn plant_gen5_encounter(
+        ram: &mut [u8],
+        status: u16,
+        dresseur: u16,
+        src_joueur: u32,
+        pid_joueur: u32,
+        src_adverse: u32,
+        pid_adverse: u32,
+    ) {
+        ram[0x30..0x32].copy_from_slice(&status.to_le_bytes());
+        ram[0x50..0x52].copy_from_slice(&dresseur.to_le_bytes());
+        ram[0x52..0x54].copy_from_slice(&317u16.to_le_bytes());
+        ram[0x54..0x56].copy_from_slice(&317u16.to_le_bytes());
+        ram[0x40..0x44].copy_from_slice(&(RAM_BASE + 0x2000).to_le_bytes());
+        ram[0x40 + 0x1C..0x40 + 0x20].copy_from_slice(&(RAM_BASE + 0x2400).to_le_bytes());
+        ram[0x2000..0x2004].copy_from_slice(&(RAM_BASE + src_joueur).to_le_bytes());
+        ram[0x200E..0x2010].copy_from_slice(&19u16.to_le_bytes());
+        ram[0x2010..0x2012].copy_from_slice(&19u16.to_le_bytes());
+        ram[0x2400..0x2404].copy_from_slice(&(RAM_BASE + src_adverse).to_le_bytes());
+        ram[0x240E..0x2410].copy_from_slice(&16u16.to_le_bytes());
+        ram[0x2410..0x2412].copy_from_slice(&16u16.to_le_bytes());
+        ram[src_joueur as usize..src_joueur as usize + 4]
+            .copy_from_slice(&pid_joueur.to_le_bytes());
+        ram[src_adverse as usize..src_adverse as usize + 4]
+            .copy_from_slice(&pid_adverse.to_le_bytes());
+    }
+
+    #[test]
+    fn gen5_wild_battle_sends_the_opponent_pk5_after_two_stable_reads() {
+        let mut ram = vec![0; RAM_SIZE];
+        let pid = 0x1234_5678;
+        let pid_adverse = 0x3CD5_D41B;
+        plant_layout_team(&mut ram, 0x1000, &[pid], GEN5_RECORD_SIZE);
+        ram[0x3000..0x3000 + GEN5_RECORD_SIZE].copy_from_slice(&make_record(pid, GEN5_RECORD_SIZE));
+        ram[0x3200..0x3200 + GEN5_RECORD_SIZE]
+            .copy_from_slice(&make_record(pid_adverse, GEN5_RECORD_SIZE));
+        plant_gen5_encounter(&mut ram, 0x2100, 0, 0x3000, pid, 0x3200, pid_adverse);
+        let mut watch = Watch::with_layout("IRBF".into(), gen5_encounter_layout());
+        // Première lecture : candidat posé, rien d'envoyé.
+        assert_eq!(watch.update(&mut TestRam(&ram), false, true), [None, None]);
+        // Deuxième lecture identique : la rencontre part, avec la fiche PK5 adverse.
+        let [team, encounter] = watch.update(&mut TestRam(&ram), false, true);
+        assert_eq!(team, None);
+        assert!(matches!(
+            encounter,
+            Some(RunnerMsg::NuzlockeEncounter(Some(e)))
+                if e.map == 317 && e.parent_map == 317 && e.adversaires.is_none()
+                    && e.opponent == ram[0x3200..0x3200 + GEN5_RECORD_SIZE]
+        ));
+        // Troisième lecture : PID déjà actif, rien de plus.
+        assert_eq!(watch.update(&mut TestRam(&ram), false, true), [None, None]);
+    }
+
+    #[test]
+    fn gen5_capture_demo_is_rejected_by_the_team_check() {
+        let mut ram = vec![0; RAM_SIZE];
+        let pid = 0x1234_5678;
+        plant_layout_team(&mut ram, 0x1000, &[pid], GEN5_RECORD_SIZE);
+        ram[0x3000..0x3000 + GEN5_RECORD_SIZE].copy_from_slice(&make_record(pid, GEN5_RECORD_SIZE));
+        ram[0x3200..0x3200 + GEN5_RECORD_SIZE]
+            .copy_from_slice(&make_record(0xAC18_6C63, GEN5_RECORD_SIZE));
+        // Démo : signature sauvage et dresseur nul, mais le PK5 du joueur (Chinchidou)
+        // n'est pas dans l'équipe du terrain.
+        plant_gen5_encounter(
+            &mut ram,
+            0x2100,
+            0,
+            0x3000,
+            0xAC18_6C63,
+            0x3200,
+            0x6B1A_04AA,
+        );
+        let mut watch = Watch::with_layout("IRBF".into(), gen5_encounter_layout());
+        // Seul un « clear » peut partir (fin de combat), jamais d'adversaire.
+        for _ in 0..3 {
+            let [_, encounter] = watch.update(&mut TestRam(&ram), false, true);
+            assert!(
+                !matches!(encounter, Some(RunnerMsg::NuzlockeEncounter(Some(_)))),
+                "la démo ne doit pas envoyer de rencontre"
+            );
+        }
+    }
+
+    #[test]
+    fn gen5_trainer_battle_is_ignored() {
+        let mut ram = vec![0; RAM_SIZE];
+        let pid = 0x1234_5678;
+        plant_layout_team(&mut ram, 0x1000, &[pid], GEN5_RECORD_SIZE);
+        ram[0x3000..0x3000 + GEN5_RECORD_SIZE].copy_from_slice(&make_record(pid, GEN5_RECORD_SIZE));
+        ram[0x3200..0x3200 + GEN5_RECORD_SIZE]
+            .copy_from_slice(&make_record(0x3CD5_D41B, GEN5_RECORD_SIZE));
+        plant_gen5_encounter(&mut ram, 0x2100, 550, 0x3000, pid, 0x3200, 0x3CD5_D41B);
+        let mut watch = Watch::with_layout("IRBF".into(), gen5_encounter_layout());
+        for _ in 0..3 {
+            let [_, encounter] = watch.update(&mut TestRam(&ram), false, true);
+            assert!(
+                !matches!(encounter, Some(RunnerMsg::NuzlockeEncounter(Some(_)))),
+                "un combat de dresseur ne doit pas envoyer de rencontre"
+            );
+        }
+    }
+
+    /// Un combat sauvage Gen 6 sur la base sauvage de Y : un adversaire à l'emplacement
+    /// 12, la zone plantée à ZONE_Y. Le watch est neuf, le premier update pose le candidat.
+    fn watch_gen6_wild(
+        mem: &mut Test3ds,
+        blocs: &[Option<(u16, u16, u16, u8, u8)>],
+        zone: u16,
+    ) -> Watch {
+        mem.plant(BASE_SAUVAGE_Y, &battle_region(580, blocs));
+        mem.plant(ZONE_Y, &zone.to_le_bytes());
+        Watch::new_3ds(layouts_3ds_battle(
+            Y,
+            6,
+            &[ADRESSE_Y],
+            combat_gen6(&[BASE_SAUVAGE_Y, BASE_DRESSEUR_Y], 12),
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn gen6_wild_battle_sends_adversaires_and_zone() {
+        let record = make_pk67(0x1111_2222, 650, 6, 21, 21);
+        let mut mem = Test3ds::new(0x0004_0000_0005_5E00);
+        plant_3ds_party(&mut mem, ADRESSE_Y, &[&record]);
+        let mut blocs: Vec<Option<(u16, u16, u16, u8, u8)>> = vec![None; 12];
+        blocs[0] = Some((650, 21, 21, 6, 0)); // joueur
+        blocs[1] = Some((16, 10, 12, 3, 12)); // Roucool sauvage, emplacement 12
+        let mut watch = watch_gen6_wild(&mut mem, &blocs, 259);
+        // Première lecture : candidat posé, rien d'envoyé.
+        assert_eq!(watch.update(&mut mem, true, true)[1], None);
+        // Deuxième lecture stable : la rencontre part en {adversaires, carte}.
+        let [_, encounter] = watch.update(&mut mem, false, true);
+        assert!(matches!(
+            encounter,
+            Some(RunnerMsg::NuzlockeEncounter(Some(e)))
+                if e.adversaires == Some(vec![NuzlockeAdversaire { national: 16, niveau: 3 }])
+                    && e.map == 259 && e.opponent.is_empty() && e.parent_map == 0
+        ));
+        // Une seule rencontre par combat.
+        assert_eq!(watch.update(&mut mem, false, true)[1], None);
+        // Un autre combat remplace celui-ci sans lecture hors combat : il part aussi.
+        blocs[1] = Some((10, 9, 11, 2, 12)); // Chenipan
+        mem.plant(BASE_SAUVAGE_Y, &battle_region(580, &blocs));
+        assert_eq!(watch.update(&mut mem, false, true)[1], None);
+        assert!(matches!(
+            watch.update(&mut mem, false, true)[1],
+            Some(RunnerMsg::NuzlockeEncounter(Some(ref e)))
+                if e.adversaires == Some(vec![NuzlockeAdversaire { national: 10, niveau: 2 }])
+        ));
+    }
+
+    #[test]
+    fn gen6_horde_sends_all_five_opponents() {
+        let record = make_pk67(0x1111_2222, 650, 6, 21, 21);
+        let mut mem = Test3ds::new(0x0004_0000_0005_5E00);
+        plant_3ds_party(&mut mem, ADRESSE_Y, &[&record]);
+        let mut blocs: Vec<Option<(u16, u16, u16, u8, u8)>> = vec![None; 12];
+        blocs[0] = Some((650, 21, 21, 6, 0));
+        for (i, espece) in (273u16..=277).enumerate() {
+            blocs[i + 1] = Some((espece, 8, 10, 3, 12 + i as u8));
+        }
+        let mut watch = watch_gen6_wild(&mut mem, &blocs, 8);
+        assert_eq!(watch.update(&mut mem, true, true)[1], None);
+        let [_, encounter] = watch.update(&mut mem, false, true);
+        let Some(RunnerMsg::NuzlockeEncounter(Some(e))) = encounter else {
+            panic!("expected an encounter")
+        };
+        let attendus: Vec<NuzlockeAdversaire> = (273u16..=277)
+            .map(|national| NuzlockeAdversaire {
+                national,
+                niveau: 3,
+            })
+            .collect();
+        assert_eq!(e.adversaires, Some(attendus));
+        assert_eq!(e.map, 8);
+    }
+
+    #[test]
+    fn gen6_trainer_battle_is_ignored() {
+        let record = make_pk67(0x1111_2222, 650, 6, 21, 21);
+        let mut mem = Test3ds::new(0x0004_0000_0005_5E00);
+        plant_3ds_party(&mut mem, ADRESSE_Y, &[&record]);
+        // Base sauvage vide, base dresseur remplie : aucun adversaire sauvage.
+        mem.plant(BASE_SAUVAGE_Y, &battle_region(580, &[None; 12]));
+        let mut blocs: Vec<Option<(u16, u16, u16, u8, u8)>> = vec![None; 12];
+        blocs[1] = Some((136, 10, 15, 4, 12));
+        mem.plant(BASE_DRESSEUR_Y, &battle_region(580, &blocs));
+        mem.plant(ZONE_Y, &259u16.to_le_bytes());
+        let mut watch = Watch::new_3ds(layouts_3ds_battle(
+            Y,
+            6,
+            &[ADRESSE_Y],
+            combat_gen6(&[BASE_SAUVAGE_Y, BASE_DRESSEUR_Y], 12),
+        ))
+        .unwrap();
+        for _ in 0..3 {
+            assert_eq!(watch.update(&mut mem, false, true)[1], None);
+        }
+    }
+
+    /// Un combat sauvage Gen 7 sur Lune : drapeau actif, type 0, base commune, zone à ZONE_Y.
+    fn watch_gen7_wild(
+        mem: &mut Test3ds,
+        blocs: &[Option<(u16, u16, u16, u8, u8)>],
+        zone: u16,
+    ) -> Watch {
+        mem.plant(BASE_LUNE, &battle_region(816, blocs));
+        mem.plant(DRAPEAU_LUNE, &[1]);
+        mem.plant(TYPE_COMBAT_LUNE, &[0]);
+        mem.plant(ZONE_Y, &zone.to_le_bytes());
+        Watch::new_3ds(layouts_3ds_battle(LUNE, 7, &[ADRESSE_LUNE], combat_gen7())).unwrap()
+    }
+
+    #[test]
+    fn gen7_sos_sends_only_the_first_wild_pokemon() {
+        let record = make_pk67(0x5555_6666, 722, 5, 20, 20);
+        let mut mem = Test3ds::new(0x0004_0000_0017_5E00);
+        plant_3ds_party(&mut mem, ADRESSE_LUNE, &[&record]);
+        let mut blocs: Vec<Option<(u16, u16, u16, u8, u8)>> = vec![None; 24];
+        blocs[0] = Some((722, 20, 20, 5, 0));
+        blocs[12] = Some((300, 8, 12, 3, 12)); // premier sauvage (SOS)
+        let mut watch = watch_gen7_wild(&mut mem, &blocs, 259);
+        assert_eq!(watch.update(&mut mem, true, true)[1], None);
+        let [_, encounter] = watch.update(&mut mem, false, true);
+        assert!(matches!(
+            encounter,
+            Some(RunnerMsg::NuzlockeEncounter(Some(e)))
+                if e.adversaires == Some(vec![NuzlockeAdversaire { national: 300, niveau: 3 }])
+        ));
+        // Un renfort SOS arrive (emplacement 13) : jamais envoyé pour ce combat.
+        blocs[13] = Some((273, 9, 11, 3, 13));
+        mem.plant(BASE_LUNE, &battle_region(816, &blocs));
+        assert_eq!(watch.update(&mut mem, false, true)[1], None);
+    }
+
+    #[test]
+    fn gen7_sos_opening_is_kept_even_while_the_region_changes() {
+        let record = make_pk67(0x5555_6666, 722, 5, 20, 20);
+        let mut mem = Test3ds::new(0x0004_0000_0017_5E00);
+        plant_3ds_party(&mut mem, ADRESSE_LUNE, &[&record]);
+        let mut blocs: Vec<Option<(u16, u16, u16, u8, u8)>> = vec![None; 24];
+        blocs[0] = Some((722, 20, 20, 5, 0));
+        blocs[12] = Some((300, 8, 12, 3, 12));
+        let mut watch = watch_gen7_wild(&mut mem, &blocs, 259);
+        // Le renfort arrive avant la seconde lecture : l'ouverture gagné, pas le renfort.
+        assert_eq!(watch.update(&mut mem, true, true)[1], None);
+        blocs[13] = Some((273, 9, 11, 3, 13));
+        mem.plant(BASE_LUNE, &battle_region(816, &blocs));
+        let [_, encounter] = watch.update(&mut mem, false, true);
+        assert!(matches!(
+            encounter,
+            Some(RunnerMsg::NuzlockeEncounter(Some(e)))
+                if e.adversaires == Some(vec![NuzlockeAdversaire { national: 300, niveau: 3 }])
+        ));
+    }
+
+    #[test]
+    fn gen7_trainer_battle_and_missing_flag_are_ignored() {
+        let record = make_pk67(0x5555_6666, 722, 5, 20, 20);
+        let mut mem = Test3ds::new(0x0004_0000_0017_5E00);
+        plant_3ds_party(&mut mem, ADRESSE_LUNE, &[&record]);
+        let mut blocs: Vec<Option<(u16, u16, u16, u8, u8)>> = vec![None; 24];
+        blocs[0] = Some((722, 20, 20, 5, 0));
+        blocs[12] = Some((300, 8, 12, 3, 12));
+        let mut watch = watch_gen7_wild(&mut mem, &blocs, 259);
+        // Type de combat = dresseur : rien.
+        mem.plant(TYPE_COMBAT_LUNE, &[1]);
+        assert_eq!(watch.update(&mut mem, false, true)[1], None);
+        // Drapeau inactif : rien non plus.
+        mem.plant(TYPE_COMBAT_LUNE, &[0]);
+        mem.plant(DRAPEAU_LUNE, &[0]);
+        assert_eq!(watch.update(&mut mem, false, true)[1], None);
+    }
+
+    #[test]
+    fn a_3ds_doubt_sends_no_encounter() {
+        let record = make_pk67(0x1111_2222, 650, 6, 21, 21);
+        let base_vide = battle_region(580, &[None; 12]);
+        // Six adversaires valides : doute (une horde fait 5 au plus).
+        let mut blocs: Vec<Option<(u16, u16, u16, u8, u8)>> = vec![None; 12];
+        for i in 0..6 {
+            blocs[i + 1] = Some((273 + i as u16, 8, 10, 3, 12 + i as u8));
+        }
+        let layouts = layouts_3ds_battle(
+            Y,
+            6,
+            &[ADRESSE_Y],
+            combat_gen6(&[BASE_SAUVAGE_Y, BASE_DRESSEUR_Y], 12),
+        );
+        let mut mem = Test3ds::new(0x0004_0000_0005_5E00);
+        plant_3ds_party(&mut mem, ADRESSE_Y, &[&record]);
+        mem.plant(ZONE_Y, &259u16.to_le_bytes());
+        // Espèce hors limites.
+        let mut doute: Vec<Option<(u16, u16, u16, u8, u8)>> = vec![None; 12];
+        doute[1] = Some((900, 8, 10, 3, 12));
+        mem.plant(BASE_SAUVAGE_Y, &battle_region(580, &doute));
+        assert!(wild_battle_3ds(&mut mem, &layouts.games_3ds[Y]).is_none());
+        // Six adversaires : doute.
+        mem.plant(BASE_SAUVAGE_Y, &battle_region(580, &blocs));
+        assert!(wild_battle_3ds(&mut mem, &layouts.games_3ds[Y]).is_none());
+        // Base vide : pas de combat.
+        mem.plant(BASE_SAUVAGE_Y, &base_vide);
+        assert!(wild_battle_3ds(&mut mem, &layouts.games_3ds[Y]).is_none());
+        // Sans adresse de zone, aucune rencontre n'est émise même avec un combat sauvage.
+        mem.plant(
+            BASE_SAUVAGE_Y,
+            &battle_region(580, &{
+                let mut b: Vec<Option<(u16, u16, u16, u8, u8)>> = vec![None; 12];
+                b[1] = Some((16, 10, 12, 3, 12));
+                b
+            }),
+        );
+        let mut sans_zone = layouts.clone();
+        sans_zone.games_3ds.get_mut(Y).unwrap().zone = None;
+        let mut watch = Watch::new_3ds(sans_zone).unwrap();
+        for _ in 0..3 {
+            assert_eq!(watch.update(&mut mem, false, true)[1], None);
+        }
+    }
+
     /// A flat DS RAM view for the watch.
     struct TestRam<'a>(&'a [u8]);
 
@@ -1377,13 +1951,16 @@ mod tests {
                     teams: equipes.to_vec(),
                     verifie: false,
                     battle: None,
+                    zone: None,
+                    type_combat: None,
                 },
             );
         }
         layouts
     }
 
-    /// A layouts table whose single 3DS game carries a battle structure.
+    /// A layouts table whose single 3DS game carries a battle structure, a zone address
+    /// and (Gen 7) a battle-type address.
     fn layouts_3ds_battle(
         code: &str,
         gen: u8,
@@ -1399,6 +1976,8 @@ mod tests {
                 teams: equipes.to_vec(),
                 verifie: false,
                 battle: Some(battle),
+                zone: Some(ZONE_Y),
+                type_combat: (gen == 7).then_some(0x341C8CAC),
             },
         );
         layouts
@@ -1472,6 +2051,9 @@ mod tests {
     const BASE_DRESSEUR_Y: u32 = 0x082059E0;
     const BASE_LUNE: u32 = 0x30002770;
     const DRAPEAU_LUNE: u32 = 0x341C8CCD;
+    const TYPE_COMBAT_LUNE: u32 = 0x341C8CAC;
+    const ZONE_Y: u32 = 0x081828EC;
+    const ZONE_LUNE: u32 = 0x34183CC6;
 
     fn combat_gen6(bases: &[u32], blocs: u32) -> NuzlockeBattle3ds {
         NuzlockeBattle3ds {

@@ -44,6 +44,10 @@ struct Encounter {
     zone: Option<String>,
     autorisee: Option<bool>,
     raison: String,
+    /// Set by the Atelier for a horde (3DS): every member of the horde, first first.
+    /// Only its length matters here, the first member is already `espece`/`niveau`.
+    #[serde(default)]
+    horde: Vec<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -307,8 +311,14 @@ impl Controller {
                         if window.get_nuzlocke_encounter_revision() != revision {
                             return;
                         }
+                        // A horde shows as such; a single wild Pokémon shows its species.
+                        let name = if result.horde.len() > 1 {
+                            tr!("horde")
+                        } else {
+                            result.espece.clone()
+                        };
                         window.set_nuzlocke_encounter(NuzlockeEncounterRow {
-                            name: result.espece.into(),
+                            name: name.into(),
                             level: result.niveau.unwrap_or(0),
                             zone: result.zone.unwrap_or_default().into(),
                             verdict: match result.autorisee {
@@ -360,11 +370,24 @@ async fn send_encounter(
     encounter: NuzlockeEncounter,
 ) -> Option<Encounter> {
     let mut body = team_body(&encounter.team);
-    body["combat"] = serde_json::json!({
-        "adversaire": STANDARD.encode(encounter.opponent),
-        "carte": encounter.map,
-        "carte_parent": encounter.parent_map,
-    });
+    // DS: one opponent's record (PK4/PK5) with both maps. 3DS: the wild opponents as
+    // {national, niveau} (all of a horde, or the single first one of a SOS battle) with
+    // the zone as the map.
+    body["combat"] = if let Some(adversaires) = &encounter.adversaires {
+        serde_json::json!({
+            "adversaires": adversaires.iter().map(|a| serde_json::json!({
+                "national": a.national,
+                "niveau": a.niveau,
+            })).collect::<Vec<_>>(),
+            "carte": encounter.map,
+        })
+    } else {
+        serde_json::json!({
+            "adversaire": STANDARD.encode(encounter.opponent),
+            "carte": encounter.map,
+            "carte_parent": encounter.parent_map,
+        })
+    };
     for attempt in 0..3 {
         let request = client
             .request(reqwest::Method::POST, path)
