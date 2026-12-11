@@ -18,6 +18,14 @@ const FAKE08_ASSET: &str = "fake08_libretro-macos-arm64.zip";
 const FAKE08_ASSET: &str = "fake08_libretro-windows-x86_64.zip";
 #[cfg(not(any(target_os = "macos", windows)))]
 const FAKE08_ASSET: &str = "fake08_libretro-linux-x86_64.zip";
+/// The buildbot's Azahar has no live-memory extension, so RomP publishes Noah's own build
+/// (with romp_read_memory/romp_title_id) for Windows and Linux x86_64. macOS keeps the
+/// buildbot core, without live tracking.
+pub const AZAHAR_RELEASE: &str = "https://github.com/Noah-81/azahar-romp/releases/latest/download";
+#[cfg(windows)]
+const AZAHAR_ASSET: &str = "azahar_libretro.dll.zip";
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+const AZAHAR_ASSET: &str = "azahar_libretro.so.zip";
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct CoreInfo {
@@ -34,6 +42,7 @@ const fn core(id: &'static str, name: &'static str, lib: &'static str, jit: bool
 const ARMSX2: CoreInfo = core("armsx2", "ARMSX2", "armsx2_libretro", true);
 const VITA3K: CoreInfo = core("vita3k", "Vita3K", "vita3k_libretro", true);
 const FAKE08: CoreInfo = core("fake08", "FAKE-08", "fake08_libretro", false);
+const AZAHAR: CoreInfo = core("azahar", "Azahar", "azahar_libretro", true);
 const MEDNAFEN_PSX_HW: CoreInfo = core(
     "mednafen_psx_hw",
     "Beetle PSX HW",
@@ -42,8 +51,8 @@ const MEDNAFEN_PSX_HW: CoreInfo = core(
 );
 const SWANSTATION: CoreInfo = core("swanstation", "SwanStation", "swanstation_libretro", true);
 
-/// Cores the libretro buildbot doesn't build, published from RompEmu's own forks:
-/// (core, where its releases are, this computer's file).
+/// Cores the libretro buildbot doesn't build (or builds without RomP's extension), published
+/// from RomP's own forks or Noah's: (core, where its releases are, this computer's file).
 #[cfg(target_os = "macos")]
 const RELEASED: &[(&CoreInfo, &str, &str)] = &[
     (&ARMSX2, ARMSX2_RELEASE, ARMSX2_ASSET),
@@ -54,6 +63,12 @@ const RELEASED: &[(&CoreInfo, &str, &str)] = &[
 const RELEASED: &[(&CoreInfo, &str, &str)] = &[
     (&ARMSX2, ARMSX2_RELEASE, ARMSX2_ASSET),
     (&FAKE08, FAKE08_RELEASE, FAKE08_ASSET),
+    // Windows and Linux x86_64 get Noah's Azahar, which adds the live-memory symbols.
+    #[cfg(all(
+        target_arch = "x86_64",
+        any(target_os = "windows", target_os = "linux")
+    ))]
+    (&AZAHAR, AZAHAR_RELEASE, AZAHAR_ASSET),
 ];
 
 fn released(core: &CoreInfo) -> Option<(&'static str, &'static str)> {
@@ -286,10 +301,7 @@ static CORES: &[(&[&str], CoreInfo)] = &[
         &["nds"],
         core("melondsds", "melonDS DS", "melondsds_libretro", true),
     ),
-    (
-        &["3ds", "new-nintendo-3ds"],
-        core("azahar", "Azahar", "azahar_libretro", true),
-    ),
+    (&["3ds", "new-nintendo-3ds"], AZAHAR),
     (&["ps2"], PS2),
     (&["psvita"], VITA3K),
     (
@@ -1227,6 +1239,120 @@ mod tests {
             core_url("https://x", core_for_platform("snes").unwrap()),
             buildbot_url("https://x", core_for_platform("snes").unwrap())
         );
+    }
+
+    /// This computer's Azahar asset name, where RomP publishes its own build.
+    fn azahar_asset() -> &'static str {
+        if cfg!(windows) {
+            "azahar_libretro.dll.zip"
+        } else {
+            "azahar_libretro.so.zip"
+        }
+    }
+
+    #[test]
+    fn azahar_plays_3ds_from_noahs_release_where_the_buildbot_lacks_the_extension() {
+        for slug in ["3ds", "new-nintendo-3ds"] {
+            assert_eq!(core_for_platform(slug).unwrap().id, "azahar");
+        }
+        let azahar = core_for_platform("3ds").unwrap();
+        assert_eq!(
+            (azahar.id, azahar.lib, azahar.jit),
+            ("azahar", "azahar_libretro", true)
+        );
+        if cfg!(all(
+            target_arch = "x86_64",
+            any(target_os = "windows", target_os = "linux")
+        )) {
+            assert_eq!(download_base(azahar), AZAHAR_RELEASE);
+            assert_eq!(released(azahar), Some((AZAHAR_RELEASE, azahar_asset())));
+            assert_eq!(
+                core_url("https://x", azahar),
+                format!("https://x/{}", azahar_asset())
+            );
+        } else {
+            // Elsewhere (macOS), the buildbot core stays, without live tracking.
+            assert_eq!(download_base(azahar), BUILDBOT);
+            assert!(released(azahar).is_none());
+        }
+    }
+
+    async fn azahar_release(zip: Vec<u8>, checksum: String) -> MockServer {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path(format!("/{}", azahar_asset())))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(zip))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(format!("/{}.sha256", azahar_asset())))
+            .respond_with(ResponseTemplate::new(200).set_body_string(checksum))
+            .mount(&server)
+            .await;
+        server
+    }
+
+    #[cfg(all(
+        target_arch = "x86_64",
+        any(target_os = "windows", target_os = "linux")
+    ))]
+    #[tokio::test]
+    async fn azahar_is_installed_from_noahs_release_and_verified() {
+        let azahar = core_for_platform("3ds").unwrap();
+        let zip = zip_with(&lib_file(azahar), b"azahar-with-ext");
+        let checksum = format!("{}  {}\n", sha256_hex(&zip), azahar_asset());
+        let server = azahar_release(zip.clone(), checksum).await;
+        let dir = tempfile::tempdir().unwrap();
+        let cores = Cores::new(dir.path().to_path_buf());
+        let installed = cores
+            .install(&reqwest::Client::new(), &server.uri(), azahar)
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read(&installed).unwrap(), b"azahar-with-ext");
+        assert!(cores.installed(azahar).is_some());
+        // The published checksum decides, and a matching core reports no update.
+        let http = reqwest::Client::new();
+        assert!(!cores.update_available(&http, &server.uri(), azahar).await);
+        let wrong = azahar_release(zip, format!("{}  x\n", "2".repeat(64))).await;
+        assert!(cores.install(&http, &wrong.uri(), azahar).await.is_err());
+    }
+
+    #[cfg(all(
+        target_arch = "x86_64",
+        any(target_os = "windows", target_os = "linux")
+    ))]
+    #[tokio::test]
+    async fn an_azahar_installed_from_the_buildbot_is_updated_to_the_release() {
+        let azahar = core_for_platform("3ds").unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let cores = Cores::new(dir.path().to_path_buf());
+        let http = reqwest::Client::new();
+        // A core installed by an older RomP from the buildbot: a manifest whose version is
+        // the buildbot's "nightly", not a published checksum.
+        let core_dir = dir.path().join(azahar.id);
+        std::fs::create_dir_all(&core_dir).unwrap();
+        std::fs::write(core_dir.join(lib_file(azahar)), b"azahar-buildbot").unwrap();
+        let manifest = Manifest {
+            id: azahar.id.into(),
+            file: lib_file(azahar),
+            sha256: sha256_hex(b"azahar-buildbot"),
+            version: "nightly".into(),
+        };
+        std::fs::write(
+            core_dir.join("manifest.json"),
+            serde_json::to_vec_pretty(&manifest).unwrap(),
+        )
+        .unwrap();
+        assert!(cores.installed(azahar).is_some());
+        // The release's published checksum differs, so an update is available...
+        let zip = zip_with(&lib_file(azahar), b"azahar-release");
+        let checksum = sha256_hex(&zip);
+        let release = azahar_release(zip, format!("{checksum}  {}\n", azahar_asset())).await;
+        assert!(cores.update_available(&http, &release.uri(), azahar).await);
+        // ...and installing it replaces the buildbot core.
+        let installed = cores.install(&http, &release.uri(), azahar).await.unwrap();
+        assert_eq!(std::fs::read(&installed).unwrap(), b"azahar-release");
+        assert!(!cores.update_available(&http, &release.uri(), azahar).await);
     }
 
     async fn armsx2_release(zip: Vec<u8>, checksum: String) -> MockServer {

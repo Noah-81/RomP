@@ -96,6 +96,50 @@ fn send_discs(link: &Link, core: &mut lr::Core, frontend: &mut Frontend) {
     }
 }
 
+/// The DS main RAM, as the watch reads it directly.
+struct DsMemory<'a> {
+    ram: &'a [u8],
+}
+
+impl nuzlocke::WatchMemory for DsMemory<'_> {
+    fn ram(&mut self) -> Option<&[u8]> {
+        Some(self.ram)
+    }
+    fn read_virtual(&mut self, address: u32, out: &mut [u8]) -> bool {
+        let start = address as usize;
+        let Some(end) = start.checked_add(out.len()) else {
+            return false;
+        };
+        let Some(bytes) = self.ram.get(start..end) else {
+            return false;
+        };
+        out.copy_from_slice(bytes);
+        true
+    }
+    fn title_id(&mut self) -> u64 {
+        0
+    }
+}
+
+/// The 3DS game's virtual memory, read through the core's RomP extension. Only used on
+/// the emulation thread, between two `retro_run` calls.
+struct CoreMemory<'a, 'b> {
+    core: &'a mut lr::Core,
+    frontend: &'b mut Frontend,
+}
+
+impl nuzlocke::WatchMemory for CoreMemory<'_, '_> {
+    fn ram(&mut self) -> Option<&[u8]> {
+        None
+    }
+    fn read_virtual(&mut self, address: u32, out: &mut [u8]) -> bool {
+        self.core.romp_read_memory(address, out, self.frontend)
+    }
+    fn title_id(&mut self) -> u64 {
+        self.core.romp_title_id(self.frontend)
+    }
+}
+
 /// Achievement progress is kept beside the save state it belongs to.
 fn progress_path(states_dir: &std::path::Path, slot: u8) -> PathBuf {
     states_dir.join(format!("{}.achievements", state::slot_file_name(slot)))
@@ -446,10 +490,16 @@ fn run(args: &Args, frontend: &mut Frontend, link: &Link) -> anyhow::Result<()> 
                     }
                 }
                 AppMsg::WatchNuzlocke(layouts) => {
-                    if args.core.file_stem().and_then(|s| s.to_str()) == Some("melondsds_libretro")
-                    {
-                        nuzlocke = nuzlocke::Watch::new(&rom, layouts);
-                    }
+                    let core_name = args.core.file_stem().and_then(|s| s.to_str());
+                    nuzlocke = match core_name {
+                        Some("melondsds_libretro") => nuzlocke::Watch::new(&rom, layouts),
+                        // The 3DS title id and memory come from the core's RomP extension;
+                        // a core without those symbols gets no live tracking, not an error.
+                        Some("azahar_libretro") if core.has_romp_extension() => {
+                            nuzlocke::Watch::new_3ds(layouts)
+                        }
+                        _ => None,
+                    };
                 }
                 AppMsg::Pad { .. } | AppMsg::Pointer { .. } | AppMsg::Mouse { .. } => {}
             }
@@ -567,13 +617,22 @@ fn run(args: &Args, frontend: &mut Frontend, link: &Link) -> anyhow::Result<()> 
                 let team_due = watch.due(Instant::now());
                 let encounter_due = watch.encounter_due();
                 if team_due || encounter_due {
-                    // This view stays on the emulation thread, between calls into the core.
-                    let ram = unsafe { core.memory_region(lr::RETRO_MEMORY_SYSTEM_RAM, frontend) };
-                    for message in watch
-                        .update(ram.unwrap_or_default(), team_due, encounter_due)
-                        .into_iter()
-                        .flatten()
-                    {
+                    // These views stay on the emulation thread, between calls into the core.
+                    let messages = if watch.is_3ds() {
+                        let mut mem = CoreMemory {
+                            core: &mut core,
+                            frontend,
+                        };
+                        watch.update(&mut mem, team_due, encounter_due)
+                    } else {
+                        let ram =
+                            unsafe { core.memory_region(lr::RETRO_MEMORY_SYSTEM_RAM, frontend) };
+                        let mut mem = DsMemory {
+                            ram: ram.unwrap_or_default(),
+                        };
+                        watch.update(&mut mem, team_due, encounter_due)
+                    };
+                    for message in messages.into_iter().flatten() {
                         link.send(&message);
                     }
                 }

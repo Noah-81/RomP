@@ -66,12 +66,29 @@ pub enum AppMsg {
     WatchNuzlocke(NuzlockeLayouts),
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct NuzlockeLayouts {
     #[serde(rename = "jeux")]
     pub games: BTreeMap<String, NuzlockeLayout>,
     #[serde(rename = "familles")]
     pub families: BTreeMap<String, NuzlockeLayout>,
+    /// 3DS games, keyed by their 16-hex-digit title id. `default` keeps older
+    /// jeux_direct.json files (without this key) loadable; older runners deserialize the
+    /// postcard message into the two fields they know and ignore the rest.
+    #[serde(rename = "jeux_3ds", default)]
+    pub games_3ds: BTreeMap<String, NuzlockeLayout3ds>,
+}
+
+/// A 3DS game's live-team candidates: the title id is known only at run time, so the
+/// runner gets candidate addresses for the party's first object and tries them in RAM.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NuzlockeLayout3ds {
+    #[serde(rename = "jeu")]
+    pub game: String,
+    pub gen: u8,
+    #[serde(rename = "equipes")]
+    pub teams: Vec<u32>,
+    pub verifie: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -263,5 +280,71 @@ mod tests {
             "carte_parent":2467380,"table_combat":2525624}"#;
         let layout: NuzlockeLayout = serde_json::from_str(new).unwrap();
         assert_eq!(layout.battle_table, Some(2525624));
+    }
+
+    #[test]
+    fn jeux_3ds_loads_from_json_and_older_files_stay_loadable() {
+        let json = r#"{
+            "jeux": {}, "familles": {},
+            "jeux_3ds": {
+                "0004000000055E00": {"jeu": "X/Y", "gen": 6, "equipes": [147725544, 147725560], "verifie": true},
+                "0004000000175E00": {"jeu": "Soleil/Lune", "gen": 7, "equipes": [874077712], "verifie": false}
+            }
+        }"#;
+        let layouts: NuzlockeLayouts = serde_json::from_str(json).unwrap();
+        assert_eq!(layouts.games_3ds.len(), 2);
+        let y = &layouts.games_3ds["0004000000055E00"];
+        assert_eq!(
+            (y.game.as_str(), y.gen, y.teams.as_slice(), y.verifie),
+            ("X/Y", 6u8, [0x08CE1CE8u32, 0x08CE1CF8].as_slice(), true)
+        );
+        assert!(!layouts.games_3ds["0004000000175E00"].verifie);
+        // An older jeux_direct.json, without jeux_3ds, still loads.
+        let old = r#"{"jeux": {}, "familles": {}}"#;
+        let layouts: NuzlockeLayouts = serde_json::from_str(old).unwrap();
+        assert!(layouts.games_3ds.is_empty());
+    }
+
+    #[test]
+    fn an_older_runner_ignores_jeux_3ds_in_the_postcard_message() {
+        // A new app sends the three fields; a runner whose NuzlockeLayouts knows only jeux
+        // and familles still parses the message, as postcard leaves the trailing field unread.
+        let mut layouts = NuzlockeLayouts::default();
+        layouts.games.insert(
+            "CPUF".into(),
+            NuzlockeLayout {
+                gen: 4,
+                pointer: None,
+                offset: None,
+                team: 180,
+                battle_status: None,
+                battle_team: None,
+                opponent: None,
+                opponent_trainer: None,
+                map: None,
+                parent_map: None,
+                battle_table: None,
+            },
+        );
+        layouts.games_3ds.insert(
+            "0004000000055E00".into(),
+            NuzlockeLayout3ds {
+                game: "X/Y".into(),
+                gen: 6,
+                teams: vec![0x08CE1CE8],
+                verifie: true,
+            },
+        );
+        let bytes = postcard::to_stdvec(&AppMsg::WatchNuzlocke(layouts)).unwrap();
+        // AppMsg::WatchNuzlocke is variant 16, so the layout table starts after its tag.
+        assert_eq!(bytes[0], 16);
+        #[derive(serde::Deserialize)]
+        struct LegacyLayouts {
+            games: BTreeMap<String, NuzlockeLayout>,
+            families: BTreeMap<String, NuzlockeLayout>,
+        }
+        let legacy: LegacyLayouts = postcard::from_bytes(&bytes[1..]).unwrap();
+        assert!(legacy.games.contains_key("CPUF"));
+        assert!(legacy.families.is_empty());
     }
 }

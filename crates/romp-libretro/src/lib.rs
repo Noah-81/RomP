@@ -220,9 +220,18 @@ struct Symbols {
     get_memory_size: unsafe extern "C" fn(c_uint) -> usize,
 }
 
+/// RomP's optional core extension, absent from official cores: a bounded read-only view of
+/// the loaded game's virtual memory, and the loaded title's id. A core without both symbols
+/// simply gets no live tracking, never an error.
+struct RompExt {
+    read_memory: unsafe extern "C" fn(u32, *mut c_void, u32) -> bool,
+    title_id: unsafe extern "C" fn() -> u64,
+}
+
 pub struct Core {
     _lib: Library,
     syms: Symbols,
+    romp: Option<RompExt>,
     initialized: bool,
     game_loaded: bool,
 }
@@ -248,9 +257,11 @@ impl Core {
             (syms.set_input_poll)(input_poll_trampoline);
             (syms.set_input_state)(input_state_trampoline);
         }
+        let romp = unsafe { resolve_romp(&lib) };
         Ok(Self {
             _lib: lib,
             syms,
+            romp,
             initialized: false,
             game_loaded: false,
         })
@@ -418,6 +429,44 @@ impl Core {
         (self.syms.get_memory_data, self.syms.get_memory_size)
     }
 
+    /// Whether the core exports RomP's memory extension (`romp_read_memory` and
+    /// `romp_title_id`). Official cores don't, and that is not an error.
+    pub fn has_romp_extension(&self) -> bool {
+        self.romp.is_some()
+    }
+
+    /// Reads the loaded game's virtual memory through the core's RomP extension, copying
+    /// into `out`. Must be called on the emulation thread, between two `run` calls; the
+    /// core refuses ranges outside the heaps it maps and leaves `out` untouched.
+    /// Returns false when the core has no extension or refuses the read.
+    pub fn romp_read_memory<F: Frontend>(
+        &mut self,
+        address: u32,
+        out: &mut [u8],
+        frontend: &mut F,
+    ) -> bool {
+        let Some(ext) = &self.romp else {
+            return false;
+        };
+        // The extension copies 1 to 65536 bytes; anything else is refused here already.
+        if out.is_empty() || out.len() > 65536 {
+            return false;
+        }
+        let _g = FrontendGuard::install(frontend);
+        unsafe { (ext.read_memory)(address, out.as_mut_ptr().cast(), out.len() as u32) }
+    }
+
+    /// The loaded title's id through the core's RomP extension, 0 when there is none or
+    /// the core has no extension. Must be called on the emulation thread, between two
+    /// `run` calls.
+    pub fn romp_title_id<F: Frontend>(&mut self, frontend: &mut F) -> u64 {
+        let Some(ext) = &self.romp else {
+            return 0;
+        };
+        let _g = FrontendGuard::install(frontend);
+        unsafe { (ext.title_id)() }
+    }
+
     /// # Safety
     /// The slice aliases core-owned memory and must not outlive the loaded game.
     pub unsafe fn memory_region<F: Frontend>(
@@ -491,6 +540,23 @@ unsafe fn resolve(lib: &Library) -> Result<Symbols, Error> {
             unserialize: *lib.get(b"retro_unserialize\0")?,
             get_memory_data: *lib.get(b"retro_get_memory_data\0")?,
             get_memory_size: *lib.get(b"retro_get_memory_size\0")?,
+        })
+    }
+}
+
+/// RomP's extension symbols, when the core exports both of them. Missing symbols are not
+/// an error: the official cores don't have them and simply get no live memory tracking.
+unsafe fn resolve_romp(lib: &Library) -> Option<RompExt> {
+    unsafe {
+        let read_memory = lib
+            .get::<unsafe extern "C" fn(u32, *mut c_void, u32) -> bool>(b"romp_read_memory\0")
+            .ok()?;
+        let title_id = lib
+            .get::<unsafe extern "C" fn() -> u64>(b"romp_title_id\0")
+            .ok()?;
+        Some(RompExt {
+            read_memory: *read_memory,
+            title_id: *title_id,
         })
     }
 }
@@ -1837,5 +1903,110 @@ mod tests {
                 current: 2
             })
         );
+    }
+
+    /// Compiles a minimal libretro core with rustc, with or without RomP's extension
+    /// symbols, and returns its library path.
+    fn build_stub_core(dir: &std::path::Path, with_romp_ext: bool) -> std::path::PathBuf {
+        let ext = if with_romp_ext {
+            r#"
+static MEMORY: [u8; 8] = *b"romp3ds!";
+#[no_mangle]
+pub unsafe extern "C" fn romp_read_memory(address: u32, out: *mut u8, size: u32) -> bool {
+    if size == 0 || size > 65536 || address < 0x0800_0000 || address + size > 0x1000_0000 {
+        return false;
+    }
+    unsafe { std::ptr::copy_nonoverlapping(MEMORY.as_ptr(), out, size as usize) };
+    true
+}
+#[no_mangle]
+pub unsafe extern "C" fn romp_title_id() -> u64 {
+    0x0004_0000_0005_5E00
+}
+"#
+        } else {
+            ""
+        };
+        let source = format!(
+            r#"#[repr(C)] pub struct SysInfo {{ pub name: *const u8, pub version: *const u8, pub ext: *const u8, pub fullpath: bool, pub block_extract: bool }}
+#[no_mangle] pub unsafe extern "C" fn retro_api_version() -> u32 {{ 1 }}
+#[no_mangle] pub unsafe extern "C" fn retro_init() {{}}
+#[no_mangle] pub unsafe extern "C" fn retro_deinit() {{}}
+#[no_mangle] pub unsafe extern "C" fn retro_get_system_info(info: *mut SysInfo) {{ unsafe {{ (*info).name = b"stub\0".as_ptr() }}; }}
+#[no_mangle] pub unsafe extern "C" fn retro_get_system_av_info(_info: *mut u8) {{}}
+#[no_mangle] pub unsafe extern "C" fn retro_set_environment(_cb: *const u8) {{}}
+#[no_mangle] pub unsafe extern "C" fn retro_set_video_refresh(_cb: *const u8) {{}}
+#[no_mangle] pub unsafe extern "C" fn retro_set_audio_sample(_cb: *const u8) {{}}
+#[no_mangle] pub unsafe extern "C" fn retro_set_audio_sample_batch(_cb: *const u8) {{}}
+#[no_mangle] pub unsafe extern "C" fn retro_set_input_poll(_cb: *const u8) {{}}
+#[no_mangle] pub unsafe extern "C" fn retro_set_input_state(_cb: *const u8) {{}}
+#[no_mangle] pub unsafe extern "C" fn retro_load_game(_info: *const u8) -> bool {{ true }}
+#[no_mangle] pub unsafe extern "C" fn retro_unload_game() {{}}
+#[no_mangle] pub unsafe extern "C" fn retro_run() {{}}
+#[no_mangle] pub unsafe extern "C" fn retro_set_controller_port_device(_p: u32, _d: u32) {{}}
+#[no_mangle] pub unsafe extern "C" fn retro_reset() {{}}
+#[no_mangle] pub unsafe extern "C" fn retro_serialize_size() -> usize {{ 0 }}
+#[no_mangle] pub unsafe extern "C" fn retro_serialize(_b: *mut u8, _s: usize) -> bool {{ false }}
+#[no_mangle] pub unsafe extern "C" fn retro_unserialize(_b: *const u8, _s: usize) -> bool {{ false }}
+#[no_mangle] pub unsafe extern "C" fn retro_get_memory_data(_k: u32) -> *mut u8 {{ std::ptr::null_mut() }}
+#[no_mangle] pub unsafe extern "C" fn retro_get_memory_size(_k: u32) -> usize {{ 0 }}
+{ext}"#
+        );
+        let src = dir.join(if with_romp_ext {
+            "stub_ext.rs"
+        } else {
+            "stub.rs"
+        });
+        std::fs::write(&src, source).unwrap();
+        let lib = dir.join(if cfg!(windows) {
+            "stub.dll"
+        } else if cfg!(target_os = "macos") {
+            "stub.dylib"
+        } else {
+            "stub.so"
+        });
+        let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
+        let status = std::process::Command::new(rustc)
+            .args(["--edition=2021", "--crate-type=cdylib", "-o"])
+            .arg(&lib)
+            .arg(&src)
+            .status()
+            .expect("rustc runs to compile the stub core");
+        assert!(status.success());
+        lib
+    }
+
+    #[test]
+    fn a_core_without_the_romp_symbols_loads_and_simply_has_no_extension() {
+        let dir = tempfile::tempdir().unwrap();
+        let lib = build_stub_core(dir.path(), false);
+        let mut core = unsafe { Core::load(&lib).unwrap() };
+        assert!(!core.has_romp_extension());
+        let mut recorder = Recorder::default();
+        let mut out = [0u8; 8];
+        assert!(!core.romp_read_memory(0x0800_0000, &mut out, &mut recorder));
+        assert_eq!(out, [0u8; 8]);
+        assert_eq!(core.romp_title_id(&mut recorder), 0);
+    }
+
+    #[test]
+    fn a_core_with_the_romp_symbols_is_read_through_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let lib = build_stub_core(dir.path(), true);
+        let mut core = unsafe { Core::load(&lib).unwrap() };
+        assert!(core.has_romp_extension());
+        let mut recorder = Recorder::default();
+        let mut out = [0u8; 8];
+        assert!(core.romp_read_memory(0x0800_0000, &mut out, &mut recorder));
+        assert_eq!(&out, b"romp3ds!");
+        assert_eq!(core.romp_title_id(&mut recorder), 0x0004_0000_0005_5E00);
+        // Reads the extension itself would refuse stay refused without calling it.
+        assert!(!core.romp_read_memory(0x0800_0000, &mut [], &mut recorder));
+        let mut too_big = vec![0u8; 65537];
+        assert!(!core.romp_read_memory(0x0800_0000, &mut too_big, &mut recorder));
+        // A range the core refuses leaves the buffer untouched.
+        let mut out = [0xabu8; 4];
+        assert!(!core.romp_read_memory(0x1000_0000, &mut out, &mut recorder));
+        assert_eq!(out, [0xabu8; 4]);
     }
 }

@@ -1,6 +1,7 @@
 use romp_proto::msg::{
-    NuzlockeEncounter, NuzlockeLayout, NuzlockeLayouts, NuzlockeTeam, RunnerMsg,
+    NuzlockeEncounter, NuzlockeLayout, NuzlockeLayout3ds, NuzlockeLayouts, NuzlockeTeam, RunnerMsg,
 };
+use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::Read;
 use std::time::{Duration, Instant};
@@ -12,6 +13,34 @@ const RAM_SIZE: usize = 0x0040_0000;
 const GEN4_RECORD_SIZE: usize = 236;
 const GEN5_RECORD_SIZE: usize = 220;
 const ENCOUNTER_SAMPLE_FRAMES: u8 = 12;
+/// A Gen 6/7 team record: 232 encrypted box bytes plus 28 encrypted stat bytes.
+const PK67_SIZE: usize = 260;
+const PK67_BLOCK: usize = 232;
+/// The party header sits at the first object's address minus this: six pointers to the
+/// party objects, then the member count at +0x18.
+const PARTY_HEADER_SIZE: u32 = 0x8C;
+/// Each party object points to its own data at +0 and its stats at +0x158.
+const PARTY_STATS_OFFSET: u32 = 0x158;
+
+/// Block position table of the Gen 3-7 record shuffle (PKHeX BlockPosition, via the
+/// Atelier's gen4.pokemon.POSITIONS).
+const POSITIONS: [u8; 96] = [
+    0, 1, 2, 3, 0, 1, 3, 2, 0, 2, 1, 3, 0, 3, 1, 2, 0, 2, 3, 1, 0, 3, 2, 1, //
+    1, 0, 2, 3, 1, 0, 3, 2, 2, 0, 1, 3, 3, 0, 1, 2, 2, 0, 3, 1, 3, 0, 2, 1, //
+    1, 2, 0, 3, 1, 3, 0, 2, 2, 1, 0, 3, 3, 1, 0, 2, 2, 3, 0, 1, 3, 2, 0, 1, //
+    1, 2, 3, 0, 1, 3, 2, 0, 2, 1, 3, 0, 3, 1, 2, 0, 2, 3, 1, 0, 3, 2, 1, 0,
+];
+
+/// Where a watch reads the game's memory: a flat main-RAM view for the DS, or the 3DS
+/// core's virtual-memory extension.
+pub trait WatchMemory {
+    /// The whole main RAM, for the DS sources; None for a 3DS core.
+    fn ram(&mut self) -> Option<&[u8]>;
+    /// Reads `out.len()` bytes at a virtual address; false when refused.
+    fn read_virtual(&mut self, address: u32, out: &mut [u8]) -> bool;
+    /// The loaded title's id (3DS core extension); 0 when there is none.
+    fn title_id(&mut self) -> u64;
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct EncounterKey {
@@ -38,10 +67,12 @@ pub struct Watch {
     encounters: Encounters,
 }
 
-/// Where the team comes from: a known layout, or a team searched in main RAM.
+/// Where the team comes from: a known layout, a team searched in main RAM, or the 3DS
+/// core's memory read through its RomP extension.
 enum Source {
     Known(NuzlockeLayout),
     Detect(Detect),
+    ThreeDs(ThreeDs),
 }
 
 struct Detect {
@@ -49,6 +80,14 @@ struct Detect {
     family: Option<NuzlockeLayout>,
     gen: u8,
     /// The team's first record once found; kept until it turns invalid.
+    found: Option<u32>,
+}
+
+/// The 3DS live team: candidate party addresses per title id, tried through the core's
+/// read-only memory extension.
+struct ThreeDs {
+    games: BTreeMap<String, NuzlockeLayout3ds>,
+    /// The candidate address that validated for the current title, kept until it stops.
     found: Option<u32>,
 }
 
@@ -91,6 +130,26 @@ impl Watch {
         ))
     }
 
+    /// A 3DS watch: the title id comes from the core at run time, not from a ROM header,
+    /// so the layouts' jeux_3ds table is kept whole and matched per read.
+    pub fn new_3ds(layouts: NuzlockeLayouts) -> Option<Self> {
+        if layouts.games_3ds.is_empty() {
+            return None;
+        }
+        Some(Self::with_source(
+            String::new(),
+            Source::ThreeDs(ThreeDs {
+                games: layouts.games_3ds,
+                found: None,
+            }),
+        ))
+    }
+
+    /// Whether this watch reads a 3DS core's memory through its extension.
+    pub fn is_3ds(&self) -> bool {
+        matches!(self.source, Source::ThreeDs(_))
+    }
+
     #[cfg(test)]
     fn with_layout(code: String, layout: NuzlockeLayout) -> Self {
         Self::with_source(code, Source::Known(layout))
@@ -128,10 +187,16 @@ impl Watch {
 
     pub fn update(
         &mut self,
-        ram: &[u8],
+        mem: &mut dyn WatchMemory,
         team_due: bool,
         encounter_due: bool,
     ) -> [Option<RunnerMsg>; 2] {
+        if self.is_3ds() {
+            return self.update_3ds(mem, team_due);
+        }
+        let Some(ram) = mem.ram() else {
+            return [None, None];
+        };
         let mut overlay = None;
         let (mut team_bytes, battle, known) = match &mut self.source {
             Source::Known(layout) => {
@@ -146,6 +211,7 @@ impl Watch {
             }
             // A detected team gets no battle or encounter tracking.
             Source::Detect(detect) => (detect.update(ram, team_due).unwrap_or(&[]), None, false),
+            Source::ThreeDs(_) => unreachable!("handled above"),
         };
         if let Some(bytes) = overlay.as_deref() {
             team_bytes = bytes;
@@ -155,6 +221,21 @@ impl Watch {
             .then(|| self.update_encounter(ram, battle))
             .flatten();
         [team, encounter]
+    }
+
+    /// The 3DS team, once a second like the DS reads. Any doubt (unknown title, no
+    /// candidate address validating) sends nothing at all, not even an emptying.
+    fn update_3ds(&mut self, mem: &mut dyn WatchMemory, team_due: bool) -> [Option<RunnerMsg>; 2] {
+        let read = match &mut self.source {
+            Source::ThreeDs(tds) => tds.update(mem, team_due),
+            _ => None,
+        };
+        let Some((code, team)) = read else {
+            return [None, None];
+        };
+        self.code = code;
+        let team = team_due.then(|| self.update_team(&team)).flatten();
+        [team, None]
     }
 
     fn update_team(&mut self, team: &[u8]) -> Option<RunnerMsg> {
@@ -265,6 +346,138 @@ fn record_size(gen: u8) -> usize {
     } else {
         GEN4_RECORD_SIZE
     }
+}
+
+impl ThreeDs {
+    /// The title id and team bytes on a due read, once a candidate address validates.
+    /// The address that worked is tried first next time; if no candidate validates, any
+    /// doubt means nothing is sent.
+    fn update(&mut self, mem: &mut dyn WatchMemory, team_due: bool) -> Option<(String, Vec<u8>)> {
+        if !team_due {
+            return None;
+        }
+        let title = mem.title_id();
+        if title == 0 {
+            self.found = None;
+            return None;
+        }
+        let code = format!("{title:016X}");
+        let Some(game) = self.games.get(&code) else {
+            self.found = None;
+            return None;
+        };
+        let mut candidates: Vec<u32> = Vec::with_capacity(game.teams.len() + 1);
+        if let Some(found) = self.found {
+            if game.teams.contains(&found) {
+                candidates.push(found);
+            } else {
+                self.found = None;
+            }
+        }
+        for address in &game.teams {
+            if !candidates.contains(address) {
+                candidates.push(*address);
+            }
+        }
+        for address in candidates {
+            if let Some(team) = read_3ds_party(mem, address) {
+                self.found = Some(address);
+                return Some((code, team));
+            }
+        }
+        self.found = None;
+        None
+    }
+}
+
+/// The party records at a candidate address: the header at `address - 0x8C` holds six u32
+/// pointers to the party objects, the member count as a byte at +0x18, and the first
+/// object's data address as a u32 at +0x50. Each object points through the u32 at +4 to
+/// its 232 encrypted box bytes and through the u32 at +8 to its 28 encrypted stat bytes
+/// (box + 0x158); a PK6/PK7 record is the 232 + 28 concatenation, in the header's slot order.
+fn read_3ds_party(mem: &mut dyn WatchMemory, address: u32) -> Option<Vec<u8>> {
+    let mut header = [0u8; PARTY_HEADER_SIZE as usize];
+    let header_at = address.checked_sub(PARTY_HEADER_SIZE)?;
+    if !mem.read_virtual(header_at, &mut header) {
+        return None;
+    }
+    // The header names the first object's data address: a mismatch means the candidate
+    // address is not a party header at all.
+    if u32::from_le_bytes(header[0x50..0x54].try_into().ok()?) != address {
+        return None;
+    }
+    let count = header[0x18];
+    if !(1..=6).contains(&count) {
+        return None;
+    }
+    let mut team = Vec::with_capacity(count as usize * PK67_SIZE);
+    for slot in 0..count as usize {
+        let object = u32::from_le_bytes(header[slot * 4..slot * 4 + 4].try_into().ok()?);
+        if !plausible_3ds_pointer(object) {
+            return None;
+        }
+        let mut object_header = [0u8; 12];
+        if !mem.read_virtual(object, &mut object_header) {
+            return None;
+        }
+        let box_at = u32::from_le_bytes(object_header[4..8].try_into().ok()?);
+        let stats = u32::from_le_bytes(object_header[8..12].try_into().ok()?);
+        if !plausible_3ds_pointer(box_at) || stats != box_at + PARTY_STATS_OFFSET {
+            return None;
+        }
+        let mut record = [0u8; PK67_SIZE];
+        if !mem.read_virtual(box_at, &mut record[..PK67_BLOCK]) {
+            return None;
+        }
+        if !mem.read_virtual(stats, &mut record[PK67_BLOCK..]) {
+            return None;
+        }
+        if !valid_pk67(&record[..PK67_BLOCK]) {
+            return None;
+        }
+        team.extend_from_slice(&record);
+    }
+    Some(team)
+}
+
+/// A party pointer must sit inside one of the heaps the core's extension accepts, with
+/// room for what it names; anything else is a doubt, not a read to try.
+fn plausible_3ds_pointer(pointer: u32) -> bool {
+    const HEAPS: [(u32, u32); 3] = [
+        (0x0800_0000, 0x1000_0000),
+        (0x1400_0000, 0x1C00_0000),
+        (0x3000_0000, 0x4000_0000),
+    ];
+    HEAPS.iter().any(|&(low, high)| {
+        u64::from(pointer) >= u64::from(low) && u64::from(pointer) < u64::from(high)
+    })
+}
+
+/// A Gen 6/7 box is valid when its checksum holds: the 224 bytes after the 8-byte header
+/// are XOR-encrypted with a keystream seeded by the encryption constant (u32 at +0), the
+/// four 56-byte blocks are unshuffled per that constant, and the u16 at +6 equals the sum
+/// of the 112 decrypted u16 words. Same check as the Atelier's gen6.pokemon.Pokemon6.
+fn valid_pk67(record: &[u8]) -> bool {
+    if record.len() < PK67_BLOCK || record[..8].iter().all(|&b| b == 0) {
+        return false;
+    }
+    let ec = u32::from_le_bytes(record[..4].try_into().unwrap());
+    let mut seed = ec;
+    let mut data = [0u8; PK67_BLOCK - 8];
+    for (chunk, src) in data.chunks_exact_mut(2).zip(record[8..].chunks_exact(2)) {
+        seed = seed.wrapping_mul(0x41C64E6D).wrapping_add(0x6073);
+        let word = u16::from_le_bytes([src[0], src[1]]) ^ (seed >> 16) as u16;
+        chunk.copy_from_slice(&word.to_le_bytes());
+    }
+    let shuffle = ((ec >> 13) & 31) % 24;
+    let mut sum = 0u16;
+    for i in 0..4 {
+        let j = POSITIONS[shuffle as usize * 4 + i] as usize;
+        for word in data[j * 56..(j + 1) * 56].chunks_exact(2) {
+            sum = sum.wrapping_add(u16::from_le_bytes(word.try_into().unwrap()));
+        }
+    }
+    sum == u16::from_le_bytes(record[6..8].try_into().unwrap())
 }
 
 /// The team's records at `start` (count at `start - 4`), when the count still fits.
@@ -483,21 +696,21 @@ mod tests {
         ram[start] = 42;
         let mut watch = Watch::with_layout("CPUF".into(), layout);
         assert!(
-            matches!(watch.update(&ram, true, false), [Some(RunnerMsg::NuzlockeTeam(Some(team))), None]
+            matches!(watch.update(&mut TestRam(&ram), true, false), [Some(RunnerMsg::NuzlockeTeam(Some(team))), None]
                          if team.bytes.len() == 236 && team.bytes[0] == 42)
         );
-        assert_eq!(watch.update(&ram, true, false), [None, None]);
+        assert_eq!(watch.update(&mut TestRam(&ram), true, false), [None, None]);
         ram[start] = 43;
         assert!(
-            matches!(watch.update(&ram, true, false), [Some(RunnerMsg::NuzlockeTeam(Some(team))), None]
+            matches!(watch.update(&mut TestRam(&ram), true, false), [Some(RunnerMsg::NuzlockeTeam(Some(team))), None]
                          if team.bytes[0] == 43)
         );
         ram[2984..2988].copy_from_slice(&0u32.to_le_bytes());
         assert_eq!(
-            watch.update(&ram, true, false),
+            watch.update(&mut TestRam(&ram), true, false),
             [Some(RunnerMsg::NuzlockeTeam(None)), None]
         );
-        assert_eq!(watch.update(&ram, true, false), [None, None]);
+        assert_eq!(watch.update(&mut TestRam(&ram), true, false), [None, None]);
     }
 
     #[test]
@@ -558,17 +771,17 @@ mod tests {
         ram[0x2040] = 1;
         ram[0x2042..0x2044].copy_from_slice(&33u16.to_le_bytes());
         for _ in 0..2 {
-            assert_eq!(watch.update(&ram, false, true), [None, None]);
+            assert_eq!(watch.update(&mut TestRam(&ram), false, true), [None, None]);
         }
         ram[0x2040] = 0;
         // At startup, two samples with the same PID but different maps are not enough.
-        assert_eq!(watch.update(&ram, false, true), [None, None]);
+        assert_eq!(watch.update(&mut TestRam(&ram), false, true), [None, None]);
         ram[0x2042..0x2044].copy_from_slice(&63u16.to_le_bytes());
-        assert_eq!(watch.update(&ram, false, true), [None, None]);
+        assert_eq!(watch.update(&mut TestRam(&ram), false, true), [None, None]);
         ram[0x2042..0x2044].copy_from_slice(&33u16.to_le_bytes());
-        assert_eq!(watch.update(&ram, false, true), [None, None]);
+        assert_eq!(watch.update(&mut TestRam(&ram), false, true), [None, None]);
         assert!(matches!(
-            watch.update(&ram, false, true),
+            watch.update(&mut TestRam(&ram), false, true),
             [None, Some(RunnerMsg::NuzlockeEncounter(Some(encounter)))]
                 if encounter.map == 33 && encounter.opponent[0] == 1
         ));
@@ -576,25 +789,25 @@ mod tests {
         // battle lingers: same PID must not record a ghost encounter.
         ram[0x2042..0x2044].copy_from_slice(&63u16.to_le_bytes());
         for _ in 0..2 {
-            assert_eq!(watch.update(&ram, false, true), [None, None]);
+            assert_eq!(watch.update(&mut TestRam(&ram), false, true), [None, None]);
         }
         ram[0x2804] = 3;
-        assert_eq!(watch.update(&ram, false, true), [None, None]);
+        assert_eq!(watch.update(&mut TestRam(&ram), false, true), [None, None]);
         ram[0x2804] = 0;
-        assert_eq!(watch.update(&ram, false, true), [None, None]);
+        assert_eq!(watch.update(&mut TestRam(&ram), false, true), [None, None]);
         ram[0x30..0x32].fill(0);
         assert_eq!(read_party(&ram, layout).unwrap().bytes[0], 42);
-        assert_eq!(watch.update(&ram, false, true), [None, None]);
+        assert_eq!(watch.update(&mut TestRam(&ram), false, true), [None, None]);
         assert_eq!(
-            watch.update(&ram, false, true),
+            watch.update(&mut TestRam(&ram), false, true),
             [None, Some(RunnerMsg::NuzlockeEncounter(None))]
         );
         // A real battle end is still followed by a new encounter on a new PID.
         ram[0x30..0x32].copy_from_slice(&0x2100u16.to_le_bytes());
         ram[0x2800] = 2;
-        assert_eq!(watch.update(&ram, false, true), [None, None]);
+        assert_eq!(watch.update(&mut TestRam(&ram), false, true), [None, None]);
         assert!(matches!(
-            watch.update(&ram, false, true),
+            watch.update(&mut TestRam(&ram), false, true),
             [None, Some(RunnerMsg::NuzlockeEncounter(Some(encounter)))]
                 if encounter.map == 63 && encounter.opponent[0] == 2
         ));
@@ -647,24 +860,24 @@ mod tests {
         plant_team(&mut ram, 0x1000, &[0x1111_2222], GEN4_RECORD_SIZE);
         let mut watch = detected_watch(4);
         assert!(matches!(
-            watch.update(&ram, true, false),
+            watch.update(&mut TestRam(&ram), true, false),
             [Some(RunnerMsg::NuzlockeTeam(Some(team))), None]
                 if team.bytes.len() == 236 && team.bytes[..4] == 0x1111_2222u32.to_le_bytes()
         ));
-        assert_eq!(watch.update(&ram, true, false), [None, None]);
+        assert_eq!(watch.update(&mut TestRam(&ram), true, false), [None, None]);
         // In-place decryption (bytes 4..6 set) keeps the found position.
         ram[0x1008 + 4] = 9;
         assert!(matches!(
-            watch.update(&ram, true, false),
+            watch.update(&mut TestRam(&ram), true, false),
             [Some(RunnerMsg::NuzlockeTeam(Some(team))), None] if team.bytes[4] == 9
         ));
         // A detected team never reports an encounter.
-        assert_eq!(watch.update(&ram, false, true), [None, None]);
+        assert_eq!(watch.update(&mut TestRam(&ram), false, true), [None, None]);
         // Once the position turns invalid, the search runs again.
         ram[0x1008..0x100c].fill(0);
         plant_team(&mut ram, 0x8000, &[0x3333_4444], GEN4_RECORD_SIZE);
         assert!(matches!(
-            watch.update(&ram, true, false),
+            watch.update(&mut TestRam(&ram), true, false),
             [Some(RunnerMsg::NuzlockeTeam(Some(team))), None]
                 if team.bytes[..4] == 0x3333_4444u32.to_le_bytes()
         ));
@@ -676,14 +889,14 @@ mod tests {
         plant_team(&mut ram, 0x2000, &[0xBBBB_0002], GEN4_RECORD_SIZE);
         let mut watch = detected_watch(4);
         assert!(matches!(
-            watch.update(&ram, true, false),
+            watch.update(&mut TestRam(&ram), true, false),
             [Some(RunnerMsg::NuzlockeTeam(Some(team))), None]
                 if team.bytes[..4] == 0xBBBB_0002u32.to_le_bytes()
         ));
         // The first Pokémon arrives in the live party, lower than the copy.
         plant_team(&mut ram, 0x1000, &[0xAAAA_0001], GEN4_RECORD_SIZE);
         assert!(matches!(
-            watch.update(&ram, true, false),
+            watch.update(&mut TestRam(&ram), true, false),
             [Some(RunnerMsg::NuzlockeTeam(Some(team))), None]
                 if team.bytes[..4] == 0xAAAA_0001u32.to_le_bytes()
         ));
@@ -701,10 +914,7 @@ mod tests {
                 bytes: Some(header),
             }
         };
-        let empty = NuzlockeLayouts {
-            games: Default::default(),
-            families: Default::default(),
-        };
+        let empty = NuzlockeLayouts::default();
         let watch = Watch::new(&rom(b"POKEMON BLD", 2), empty.clone()).unwrap();
         let Source::Detect(detect) = &watch.source else {
             panic!("expected a detected team source")
@@ -718,10 +928,7 @@ mod tests {
         // An unknown code without a POKEMON title is not searched.
         assert!(Watch::new(&rom(b"SUPER MARIO", 0), empty.clone()).is_none());
         // An exact entry keeps the known layout, whatever the title.
-        let mut games = NuzlockeLayouts {
-            games: Default::default(),
-            families: Default::default(),
-        };
+        let mut games = NuzlockeLayouts::default();
         games.games.insert(
             "ABCD".into(),
             NuzlockeLayout {
@@ -741,10 +948,7 @@ mod tests {
         let watch = Watch::new(&rom(b"SUPER MARIO", 0), games).unwrap();
         assert!(matches!(watch.source, Source::Known(_)));
         // A language family is tried even without a POKEMON title, and gives the generation.
-        let mut families = NuzlockeLayouts {
-            games: Default::default(),
-            families: Default::default(),
-        };
+        let mut families = NuzlockeLayouts::default();
         families.families.insert(
             "ABC".into(),
             NuzlockeLayout {
@@ -780,7 +984,7 @@ mod tests {
         );
         let mut watch = detected_watch(5);
         assert!(matches!(
-            watch.update(&ram, true, false),
+            watch.update(&mut TestRam(&ram), true, false),
             [Some(RunnerMsg::NuzlockeTeam(Some(team))), None]
                 if team.bytes.len() == 2 * 220 && team.bytes[..4] == 0x1234_5678u32.to_le_bytes()
         ));
@@ -853,7 +1057,7 @@ mod tests {
         let table = [RAM_BASE + 0x2000, 0, 0, 0, 0, 0];
         plant_gen5_battle(&mut ram, 0x2100, &table, 0x3000, pid, 17, 19);
         let mut watch = Watch::with_layout("IRBF".into(), gen5_layout());
-        let [team, encounter] = watch.update(&ram, true, false);
+        let [team, encounter] = watch.update(&mut TestRam(&ram), true, false);
         assert_eq!(encounter, None);
         let Some(RunnerMsg::NuzlockeTeam(Some(team))) = team else {
             panic!("expected a team packet")
@@ -864,14 +1068,14 @@ mod tests {
         assert_eq!(record_hp(&team.bytes), (17, 19));
         // A KO reads as 0 HP.
         plant_gen5_battle(&mut ram, 0x2100, &table, 0x3000, pid, 0, 19);
-        let [team, _] = watch.update(&ram, true, false);
+        let [team, _] = watch.update(&mut TestRam(&ram), true, false);
         let Some(RunnerMsg::NuzlockeTeam(Some(team))) = team else {
             panic!("expected a team packet")
         };
         assert_eq!(record_hp(&team.bytes), (0, 19));
         // Out of battle, the overworld team is sent unchanged.
         plant_gen5_battle(&mut ram, 0xF841, &table, 0x3000, pid, 0, 19);
-        let [team, _] = watch.update(&ram, true, false);
+        let [team, _] = watch.update(&mut TestRam(&ram), true, false);
         let Some(RunnerMsg::NuzlockeTeam(Some(team))) = team else {
             panic!("expected a team packet")
         };
@@ -947,5 +1151,243 @@ mod tests {
         ram[0x40..0x44].copy_from_slice(&(RAM_BASE + 0x2000).to_le_bytes());
         let team = &ram[0x2100..0x2100 + GEN4_RECORD_SIZE];
         assert!(gen5_battle_hp(&ram, layout, team).is_none());
+    }
+
+    /// A flat DS RAM view for the watch.
+    struct TestRam<'a>(&'a [u8]);
+
+    impl WatchMemory for TestRam<'_> {
+        fn ram(&mut self) -> Option<&[u8]> {
+            Some(self.0)
+        }
+        fn read_virtual(&mut self, address: u32, out: &mut [u8]) -> bool {
+            let start = address as usize;
+            let Some(end) = start.checked_add(out.len()) else {
+                return false;
+            };
+            let Some(bytes) = self.0.get(start..end) else {
+                return false;
+            };
+            out.copy_from_slice(bytes);
+            true
+        }
+        fn title_id(&mut self) -> u64 {
+            0
+        }
+    }
+
+    /// A fake 3DS core: a title id and sparse virtual memory served by address ranges.
+    struct Test3ds {
+        title: u64,
+        regions: Vec<(u32, Vec<u8>)>,
+    }
+
+    impl Test3ds {
+        fn new(title: u64) -> Self {
+            Self {
+                title,
+                regions: Vec::new(),
+            }
+        }
+
+        fn plant(&mut self, address: u32, bytes: &[u8]) {
+            if let Some((_, existing)) = self.regions.iter_mut().find(|(a, _)| *a == address) {
+                *existing = bytes.to_vec();
+            } else {
+                self.regions.push((address, bytes.to_vec()));
+            }
+        }
+    }
+
+    impl WatchMemory for Test3ds {
+        fn ram(&mut self) -> Option<&[u8]> {
+            None
+        }
+        fn read_virtual(&mut self, address: u32, out: &mut [u8]) -> bool {
+            for (start, data) in &self.regions {
+                if address >= *start {
+                    let offset = (address - start) as usize;
+                    if offset + out.len() <= data.len() {
+                        out.copy_from_slice(&data[offset..offset + out.len()]);
+                        return true;
+                    }
+                }
+            }
+            false
+        }
+        fn title_id(&mut self) -> u64 {
+            self.title
+        }
+    }
+
+    /// A real Gen 7 record captured from Pokémon Lune's RAM: Flamiaou, level 5, 20/20 HP,
+    /// checksum valid (decoded by the Atelier's gen6.pokemon.Pokemon6).
+    fn flamiauou_record() -> Vec<u8> {
+        let box_hex = "0021d1b50000436e5fa8732ce8909ec936730d29e1dffa80c0b235a28c90fd601262adbe60dcaf1ccca8ee0cd5ca3ddb200f105f190146734ff000b8b1e1c9c937be548251c21f0030ea2f1e4f09c5561987a404a99871e0adf87c0625cbfa721a4435b37ed34874d3d54e2c54683c69a5d0c1e8633bd18e463a9e2cb9af31e1b797053a9f84df3682d2737b2064934d62720732ac9167f7cd8768664928b9c14bd6a31fbd8004df781626280928fa5cf8563cf053165f332deaeb1a6ccbe94108e3d99d02101852766c33cfa4dee31e238f0baabf3a78b68a70436ebee6b1468ec7ff2c2e40bd09";
+        let stats = "19a81f2c8c90f3c94b73782982df8780cdb238a28590fd601262a7be";
+        let hex = format!("{box_hex}{stats}");
+        (0..hex.len() / 2)
+            .map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).unwrap())
+            .collect()
+    }
+
+    /// Plants a party whose first object's data sits at `address`, like the games lay it
+    /// out: header at address - 0x8C, objects spaced 484 bytes, each pointing to its box
+    /// and its stats.
+    fn plant_3ds_party(mem: &mut Test3ds, address: u32, records: &[&[u8]]) {
+        let mut header = vec![0u8; PARTY_HEADER_SIZE as usize];
+        for (i, record) in records.iter().enumerate() {
+            let i = i as u32;
+            let object = 0x0800_0000 + i * 0x100;
+            let box_at = 0x3000_0000 + i * 0x200;
+            header[i as usize * 4..i as usize * 4 + 4].copy_from_slice(&object.to_le_bytes());
+            let mut object_header = vec![0u8; 12];
+            object_header[4..8].copy_from_slice(&box_at.to_le_bytes());
+            object_header[8..12].copy_from_slice(&(box_at + PARTY_STATS_OFFSET).to_le_bytes());
+            mem.plant(object, &object_header);
+            mem.plant(box_at, &record[..PK67_BLOCK]);
+            mem.plant(box_at + PARTY_STATS_OFFSET, &record[PK67_BLOCK..]);
+        }
+        header[0x18] = records.len() as u8;
+        header[0x50..0x54].copy_from_slice(&address.to_le_bytes());
+        mem.plant(address - PARTY_HEADER_SIZE, &header);
+    }
+
+    fn layouts_3ds(teams: &[(&str, u8, &[u32])]) -> NuzlockeLayouts {
+        let mut layouts = NuzlockeLayouts::default();
+        for (code, gen, equipes) in teams {
+            layouts.games_3ds.insert(
+                (*code).to_string(),
+                NuzlockeLayout3ds {
+                    game: "Soleil/Lune".into(),
+                    gen: *gen,
+                    teams: equipes.to_vec(),
+                    verifie: false,
+                },
+            );
+        }
+        layouts
+    }
+
+    #[test]
+    fn the_captured_gen7_record_passes_the_checksum() {
+        let record = flamiauou_record();
+        assert!(valid_pk67(&record[..PK67_BLOCK]));
+        let mut corrupted = record.clone();
+        corrupted[100] ^= 0x40;
+        assert!(!valid_pk67(&corrupted[..PK67_BLOCK]));
+        assert!(!valid_pk67(&[0u8; PK67_BLOCK]));
+    }
+
+    #[test]
+    fn reads_a_3ds_team_and_posts_only_changes() {
+        let address = 0x3419_5E10;
+        let record = flamiauou_record();
+        let mut mem = Test3ds::new(0x0004_0000_0017_5E00);
+        plant_3ds_party(&mut mem, address, &[&record]);
+        let mut watch =
+            Watch::new_3ds(layouts_3ds(&[("0004000000175E00", 7, &[address])])).unwrap();
+        assert!(watch.is_3ds());
+        let [team, encounter] = watch.update(&mut mem, true, false);
+        assert_eq!(encounter, None);
+        assert!(
+            matches!(team, Some(RunnerMsg::NuzlockeTeam(Some(team))) if team.code == "0004000000175E00" && team.bytes == record)
+        );
+        // Same read again: no new message.
+        assert_eq!(watch.update(&mut mem, true, false), [None, None]);
+        // A doubt (record no longer checksums) sends nothing at all.
+        let mut broken = record.clone();
+        broken[100] ^= 0x40;
+        plant_3ds_party(&mut mem, address, &[&broken]);
+        assert_eq!(watch.update(&mut mem, true, false), [None, None]);
+        // Back to the same valid team: still no message, the bytes did not change.
+        plant_3ds_party(&mut mem, address, &[&record]);
+        assert_eq!(watch.update(&mut mem, true, false), [None, None]);
+        // A changed team (stats differ, checksum still valid) is posted again.
+        let mut changed = record.clone();
+        changed[PK67_BLOCK] ^= 1;
+        plant_3ds_party(&mut mem, address, &[&changed]);
+        let [team, _] = watch.update(&mut mem, true, false);
+        assert!(matches!(team, Some(RunnerMsg::NuzlockeTeam(Some(team))) if team.bytes == changed));
+    }
+
+    #[test]
+    fn tries_the_candidate_addresses_and_keeps_the_one_that_works() {
+        let good = 0x3419_5E10;
+        let record = flamiauou_record();
+        let mut mem = Test3ds::new(0x0004_0000_0017_5E00);
+        // The first candidate points at nothing; the second holds the party.
+        plant_3ds_party(&mut mem, good, &[&record]);
+        let mut watch = Watch::new_3ds(layouts_3ds(&[(
+            "0004000000175E00",
+            7,
+            &[0x0800_1234, good],
+        )]))
+        .unwrap();
+        let [team, _] = watch.update(&mut mem, true, false);
+        assert!(matches!(team, Some(RunnerMsg::NuzlockeTeam(Some(team))) if team.bytes == record));
+        // Once the working address stops validating, the other candidates are tried again.
+        let mut broken = record.clone();
+        broken[100] ^= 0x40;
+        plant_3ds_party(&mut mem, good, &[&broken]);
+        assert_eq!(watch.update(&mut mem, true, false), [None, None]);
+    }
+
+    #[test]
+    fn a_3ds_doubt_sends_nothing() {
+        let address = 0x3419_5E10;
+        let record = flamiauou_record();
+        let layouts = layouts_3ds(&[("0004000000175E00", 7, &[address])]);
+        // Unknown title.
+        let mut mem = Test3ds::new(0x0004_0000_0000_0000);
+        plant_3ds_party(&mut mem, address, &[&record]);
+        let mut watch = Watch::new_3ds(layouts.clone()).unwrap();
+        assert_eq!(watch.update(&mut mem, true, false), [None, None]);
+        // No title loaded.
+        let mut mem = Test3ds::new(0);
+        let mut watch = Watch::new_3ds(layouts.clone()).unwrap();
+        assert_eq!(watch.update(&mut mem, true, false), [None, None]);
+        // Member count out of range.
+        let mut mem = Test3ds::new(0x0004_0000_0017_5E00);
+        plant_3ds_party(&mut mem, address, &[&record]);
+        mem.plant(address - PARTY_HEADER_SIZE, &{
+            let mut header = vec![0u8; PARTY_HEADER_SIZE as usize];
+            header[0x18] = 7;
+            header[0x50..0x54].copy_from_slice(&address.to_le_bytes());
+            header
+        });
+        let mut watch = Watch::new_3ds(layouts.clone()).unwrap();
+        assert_eq!(watch.update(&mut mem, true, false), [None, None]);
+        // Header's own address field wrong.
+        let mut mem = Test3ds::new(0x0004_0000_0017_5E00);
+        plant_3ds_party(&mut mem, address, &[&record]);
+        mem.plant(address - PARTY_HEADER_SIZE, &{
+            let mut header = vec![0u8; PARTY_HEADER_SIZE as usize];
+            header[0x18] = 1;
+            header[0x50..0x54].copy_from_slice(&0x3419_5E11u32.to_le_bytes());
+            header
+        });
+        let mut watch = Watch::new_3ds(layouts.clone()).unwrap();
+        assert_eq!(watch.update(&mut mem, true, false), [None, None]);
+        // Slot pointer outside every heap.
+        let mut mem = Test3ds::new(0x0004_0000_0017_5E00);
+        plant_3ds_party(&mut mem, address, &[&record]);
+        mem.plant(address - PARTY_HEADER_SIZE, &{
+            let mut header = vec![0u8; PARTY_HEADER_SIZE as usize];
+            header[0..4].copy_from_slice(&0x2000_0000u32.to_le_bytes());
+            header[0x18] = 1;
+            header[0x50..0x54].copy_from_slice(&address.to_le_bytes());
+            header
+        });
+        let mut watch = Watch::new_3ds(layouts).unwrap();
+        assert_eq!(watch.update(&mut mem, true, false), [None, None]);
+        // Without a due read, nothing is even attempted.
+        let mut mem = Test3ds::new(0x0004_0000_0017_5E00);
+        plant_3ds_party(&mut mem, address, &[&record]);
+        let mut watch =
+            Watch::new_3ds(layouts_3ds(&[("0004000000175E00", 7, &[address])])).unwrap();
+        assert_eq!(watch.update(&mut mem, false, false), [None, None]);
+        // No jeux_3ds table: no watch at all.
+        assert!(Watch::new_3ds(NuzlockeLayouts::default()).is_none());
     }
 }

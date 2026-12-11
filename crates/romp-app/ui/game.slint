@@ -124,6 +124,95 @@ component NuzlockeCard inherits Rectangle {
     }
 }
 
+/// The live Nuzlocke panel (team cards, encounter, start button), placed by its caller in
+/// the part of the game frame the core leaves free.
+component NuzlockePanel inherits Rectangle {
+    in property <[NuzlockeMember]> team;
+    in property <bool> live;
+    in property <bool> unverified;
+    in property <NuzlockeEncounterRow> encounter;
+    in property <bool> demarre;
+    callback start-nuzlocke();
+    property <length> encounter-height: root.encounter.name == "" ? 0px : 54px;
+    property <bool> can-start: !root.demarre && root.team.length > 0;
+    property <length> start-height: root.can-start ? 30px : 0px;
+    property <int> team-rows: max(1, ceil(root.team.length / 2));
+    if root.live: Text {
+        y: 0px;
+        width: parent.width;
+        height: 22px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        color: #a4d5a8;
+        font-size: 12px;
+        text: @tr("Live");
+    }
+    if root.unverified: Text {
+        y: parent.height - 16px;
+        width: parent.width;
+        height: 14px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        color: #8a8a8a;
+        font-size: 10px;
+        text: @tr("Not verified");
+    }
+    if root.encounter-height > 0px: NuzlockeEncounterCard {
+        x: 6px;
+        y: 22px;
+        width: max(0px, parent.width - 12px);
+        height: parent.encounter-height - 4px;
+        encounter: root.encounter;
+    }
+    for member[i] in root.team: NuzlockeCard {
+        member: member;
+        width: max(0px, (parent.width - 16px) / 2);
+        height: min(70px, max(0px, (parent.height - 22px - parent.encounter-height - parent.start-height) / parent.team-rows - 4px));
+        x: 6px + mod(i, 2) * (self.width + 4px);
+        y: 22px + parent.encounter-height + floor(i / 2) * (self.height + 4px);
+    }
+    if root.can-start: start-button := Rectangle {
+        // Pointer only: the panel is declared above the game's TouchArea, so the click
+        // never reaches the game, and no key or gamepad button can press it.
+        property <bool> armed: false;
+        x: 6px;
+        y: parent.height - self.height - 4px;
+        width: max(0px, parent.width - 12px);
+        height: 26px;
+        border-radius: 6px;
+        border-width: 1px;
+        border-color: self.armed ? Theme.danger : Theme.accent;
+        background: touch.pressed ? Theme.pressed : self.armed ? Theme.danger.with-alpha(0.25) : Theme.accent-soft;
+        touch := TouchArea {
+            clicked => {
+                if start-button.armed {
+                    start-button.armed = false;
+                    root.start-nuzlocke();
+                } else {
+                    start-button.armed = true;
+                }
+                confirm.restart();
+            }
+        }
+        // A few seconds to click again; then the button returns to its initial state.
+        confirm := Timer {
+            interval: 4s;
+            triggered => { start-button.armed = false; }
+        }
+        Text {
+            width: parent.width;
+            height: parent.height;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            text: start-button.armed ? @tr("Click again to confirm") : @tr("Start the Nuzlocke");
+            color: start-button.armed ? Theme.danger : Theme.text-strong;
+            font-size: 11px;
+            font-weight: 600;
+            overflow: elide;
+        }
+    }
+}
+
 component KeyCap inherits Rectangle {
     in property <string> text;
     in property <bool> on-accent;
@@ -786,90 +875,38 @@ export component GameWindow inherits Window {
             }
         }
 
+        // DS hybrid layout (aspect 2): the touch screen is the lower half of the right
+        // third, so the panel sits above it, in the upper half of that third.
         if root.aspect == 2 && !root.menu-open
-            && (root.nuzlocke-team.length > 0 || root.nuzlocke-encounter.name != ""): nuzlocke-panel := Rectangle {
-            property <length> encounter-height: root.nuzlocke-encounter.name == "" ? 0px : 54px;
-            property <bool> can-start: !root.nuzlocke-demarre && root.nuzlocke-team.length > 0;
-            property <length> start-height: self.can-start ? 30px : 0px;
-            property <int> team-rows: max(1, ceil(root.nuzlocke-team.length / 2));
+            && (root.nuzlocke-team.length > 0 || root.nuzlocke-encounter.name != ""): NuzlockePanel {
             x: frame.x + 2 * frame.width / 3;
             y: frame.y;
             width: frame.width / 3;
             height: frame.height / 2;
-            if root.nuzlocke-live: Text {
-                y: 0px;
-                width: parent.width;
-                height: 22px;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-                color: #a4d5a8;
-                font-size: 12px;
-                text: @tr("Live");
-            }
-            if root.nuzlocke-unverified: Text {
-                y: parent.height - 16px;
-                width: parent.width;
-                height: 14px;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-                color: #8a8a8a;
-                font-size: 10px;
-                text: @tr("Not verified");
-            }
-            if nuzlocke-panel.encounter-height > 0px: NuzlockeEncounterCard {
-                x: 6px;
-                y: 22px;
-                width: max(0px, parent.width - 12px);
-                height: parent.encounter-height - 4px;
-                encounter: root.nuzlocke-encounter;
-            }
-            for member[i] in root.nuzlocke-team: NuzlockeCard {
-                member: member;
-                width: max(0px, (parent.width - 16px) / 2);
-                height: min(70px, max(0px, (parent.height - 22px - parent.encounter-height - parent.start-height) / parent.team-rows - 4px));
-                x: 6px + mod(i, 2) * (self.width + 4px);
-                y: 22px + parent.encounter-height + floor(i / 2) * (self.height + 4px);
-            }
-            if nuzlocke-panel.can-start: start-button := Rectangle {
-                // Pointer only: the panel is declared above the game's TouchArea, so the click
-                // never reaches the game, and no key or gamepad button can press it.
-                property <bool> armed: false;
-                x: 6px;
-                y: parent.height - self.height - 4px;
-                width: max(0px, parent.width - 12px);
-                height: 26px;
-                border-radius: 6px;
-                border-width: 1px;
-                border-color: self.armed ? Theme.danger : Theme.accent;
-                background: touch.pressed ? Theme.pressed : self.armed ? Theme.danger.with-alpha(0.25) : Theme.accent-soft;
-                touch := TouchArea {
-                    clicked => {
-                        if start-button.armed {
-                            start-button.armed = false;
-                            root.start-nuzlocke();
-                        } else {
-                            start-button.armed = true;
-                        }
-                        confirm.restart();
-                    }
-                }
-                // A few seconds to click again; then the button returns to its initial state.
-                confirm := Timer {
-                    interval: 4s;
-                    triggered => { start-button.armed = false; }
-                }
-                Text {
-                    width: parent.width;
-                    height: parent.height;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                    text: start-button.armed ? @tr("Click again to confirm") : @tr("Start the Nuzlocke");
-                    color: start-button.armed ? Theme.danger : Theme.text-strong;
-                    font-size: 11px;
-                    font-weight: 600;
-                    overflow: elide;
-                }
-            }
+            team: root.nuzlocke-team;
+            live: root.nuzlocke-live;
+            unverified: root.nuzlocke-unverified;
+            encounter: root.nuzlocke-encounter;
+            demarre: root.nuzlocke-demarre;
+            start-nuzlocke => { root.start-nuzlocke(); }
+        }
+
+        // Azahar's large-screen layout (560x240 frame, aspect 7/3): the top screen fills
+        // x 0..5/7 of the frame and the touch screen the lower right (x 5/7..1, y 1/2..1),
+        // so the panel takes the free upper right: x 5/7..1, y 0..1/2, without covering
+        // either screen.
+        if root.aspect > 2.3 && root.aspect < 2.4 && !root.menu-open
+            && (root.nuzlocke-team.length > 0 || root.nuzlocke-encounter.name != ""): NuzlockePanel {
+            x: frame.x + 5 * frame.width / 7;
+            y: frame.y;
+            width: 2 * frame.width / 7;
+            height: frame.height / 2;
+            team: root.nuzlocke-team;
+            live: root.nuzlocke-live;
+            unverified: root.nuzlocke-unverified;
+            encounter: root.nuzlocke-encounter;
+            demarre: root.nuzlocke-demarre;
+            start-nuzlocke => { root.start-nuzlocke(); }
         }
 
         // A Soul Link notice, in its own spot whatever the screen layout, so an achievement
