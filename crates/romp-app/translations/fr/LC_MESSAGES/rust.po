@@ -1632,3 +1632,7 @@ msgstr "Suivi interrompu depuis {time}"
 #: crates/romp-app/src/app/nuzlocke.rs
 msgid "horde"
 msgstr "Horde"
+
+#: crates/romp-app/src/self_update.rs
+msgid "The update's signature is missing or invalid"
+msgstr "La signature de la mise à jour est absente ou invalide"

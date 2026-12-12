@@ -5381,6 +5381,7 @@ dependencies = [
  "rcgen",
  "reqwest",
  "rfd",
+ "ring",
  "romp-cheevos",
  "romp-proto",
  "rspolib",

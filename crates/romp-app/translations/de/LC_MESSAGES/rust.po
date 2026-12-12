@@ -1632,3 +1632,7 @@ msgstr "Verfolgung seit {time} unterbrochen"
 #: crates/romp-app/src/app/nuzlocke.rs
 msgid "horde"
 msgstr "Horde"
+
+#: crates/romp-app/src/self_update.rs
+msgid "The update's signature is missing or invalid"
+msgstr "Die Signatur des Updates fehlt oder ist ungültig"

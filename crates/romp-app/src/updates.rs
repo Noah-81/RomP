@@ -6,6 +6,13 @@ use std::path::{Path, PathBuf};
 pub const RELEASES: &str = "https://api.github.com/repos/RompEmu/RomP/releases/latest";
 /// Hucflix pre-releases live on Noah's fork. The list endpoint, since `latest` skips pre-releases.
 pub const HUCFLIX_RELEASES: &str = "https://api.github.com/repos/Noah-81/RomP/releases";
+/// The Ed25519 public key Hucflix signs each published update file with, as raw 32 bytes
+/// (base64 `WobzfJCZ1ONoTuAAC+zZb4wzFX7BeOmD4bplF39NIhg=`). The private key never leaves
+/// Noah's machines; a stolen GitHub account cannot produce a valid `.sig` with it.
+pub const HUCFLIX_ED25519_PUBLIC_KEY: [u8; 32] = [
+    0x5a, 0x86, 0xf3, 0x7c, 0x90, 0x99, 0xd4, 0xe3, 0x68, 0x4e, 0xe0, 0x00, 0x0b, 0xec, 0xd9, 0x6f,
+    0x8c, 0x33, 0x15, 0x7e, 0xc1, 0x78, 0xe9, 0x83, 0xe1, 0xba, 0x65, 0x17, 0x7f, 0x4d, 0x22, 0x18,
+];
 pub const STATE_KEY: &str = "updates";
 const CHECK_EVERY: i64 = 24 * 60 * 60;
 
@@ -101,6 +108,10 @@ pub struct Release {
     /// The `.sha512` file published beside a Hucflix download, holding its SHA-512.
     #[serde(default)]
     pub sha512_url: Option<String>,
+    /// The `.sig` file published beside a Hucflix download, holding the 64 raw bytes of its
+    /// Ed25519 signature.
+    #[serde(default)]
+    pub sig_url: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -113,7 +124,8 @@ pub struct State {
 
 impl Release {
     /// Whether RomP can update itself to this release: it has a file for this computer and
-    /// a checksum of it, GitHub's or a `.sha512` file published beside it.
+    /// a checksum of it, GitHub's or a `.sha512` file published beside it. A Hucflix release
+    /// also needs its `.sig`, so a stolen GitHub account alone can't push a build.
     pub fn installable(&self) -> bool {
         self.download.is_some()
             && self.file.is_some()
@@ -121,7 +133,7 @@ impl Release {
                 .digest
                 .as_deref()
                 .is_some_and(|d| d.starts_with("sha256:"))
-                || self.sha512_url.is_some())
+                || (self.sha512_url.is_some() && self.sig_url.is_some()))
     }
 
     /// How to name this release to the person: `Hucflix 12` for a Hucflix pre-release.
@@ -204,6 +216,7 @@ fn release_from(found: GitHubRelease, platform: Platform) -> Option<Release> {
         file: asset.as_ref().map(|a| a.name.clone()),
         digest: asset.and_then(|a| a.digest),
         sha512_url: None,
+        sig_url: None,
     })
 }
 
@@ -237,12 +250,16 @@ fn newest_hucflix<'a>(releases: &'a [GitHubRelease], build: u64) -> Option<&'a G
 fn hucflix_release(found: &GitHubRelease, platform: Platform) -> Release {
     let file = platform.hucflix_asset();
     let asset = file.and_then(|name| found.assets.iter().find(|a| a.name == name));
-    let checksum = file.and_then(|name| {
-        found
-            .assets
-            .iter()
-            .find(|a| a.name == format!("{name}.sha512"))
-    });
+    let beside = |suffix: &str| {
+        file.and_then(|name| {
+            found
+                .assets
+                .iter()
+                .find(|a| a.name == format!("{name}{suffix}"))
+        })
+    };
+    let checksum = beside(".sha512");
+    let signature = beside(".sig");
     Release {
         version: found.tag_name.clone(),
         page: found.html_url.clone(),
@@ -250,6 +267,7 @@ fn hucflix_release(found: &GitHubRelease, platform: Platform) -> Release {
         file: asset.map(|a| a.name.clone()),
         digest: None,
         sha512_url: checksum.map(|a| a.browser_download_url.clone()),
+        sig_url: signature.map(|a| a.browser_download_url.clone()),
     }
 }
 
@@ -350,6 +368,7 @@ mod tests {
             file: None,
             digest: None,
             sha512_url: None,
+            sig_url: None,
         }
     }
 
@@ -567,11 +586,13 @@ mod tests {
         assert!(!newer("hucflix-test-7", "hucflix-test-8"));
     }
 
-    const HUCFLIX_FILES: [&str; 4] = [
+    const HUCFLIX_FILES: [&str; 6] = [
         "RomP-nightly-windows-x86_64.zip",
         "RomP-nightly-windows-x86_64.zip.sha512",
+        "RomP-nightly-windows-x86_64.zip.sig",
         "RomP-nightly-x86_64.AppImage",
         "RomP-nightly-x86_64.AppImage.sha512",
+        "RomP-nightly-x86_64.AppImage.sig",
     ];
 
     #[test]
@@ -614,6 +635,10 @@ mod tests {
             .sha512_url
             .as_deref()
             .is_some_and(|u| u.ends_with("/RomP-nightly-windows-x86_64.zip.sha512")));
+        assert!(release
+            .sig_url
+            .as_deref()
+            .is_some_and(|u| u.ends_with("/RomP-nightly-windows-x86_64.zip.sig")));
         assert!(release.installable());
         let image = hucflix_release(&found, Platform::AppImage);
         assert_eq!(image.file.as_deref(), Some("RomP-nightly-x86_64.AppImage"));
@@ -627,25 +652,38 @@ mod tests {
         assert_eq!(release.download, None);
         assert_eq!(release.file, None);
         assert_eq!(release.sha512_url, None);
+        assert_eq!(release.sig_url, None);
         assert!(!release.installable());
         assert_eq!(
             release.page,
             "https://github.com/RompEmu/RomP/releases/tag/hucflix-test-9"
         );
-        // The asset there but its .sha512 missing is not installable either.
+        // The asset there but its .sha512 or .sig missing is not installable either.
         let only_asset = github("hucflix-test-9", &["RomP-nightly-windows-x86_64.zip"]);
         let release = hucflix_release(&only_asset, Platform::Windows);
         assert!(release.download.is_some());
+        assert!(!release.installable());
+        let no_sig = github(
+            "hucflix-test-9",
+            &[
+                "RomP-nightly-windows-x86_64.zip",
+                "RomP-nightly-windows-x86_64.zip.sha512",
+            ],
+        );
+        let release = hucflix_release(&no_sig, Platform::Windows);
+        assert!(release.sha512_url.is_some());
+        assert_eq!(release.sig_url, None);
         assert!(!release.installable());
     }
 
     #[test]
     fn a_hucflix_release_saved_in_the_state_still_loads() {
-        let saved = r#"{"checked_at":1,"latest":{"version":"hucflix-test-9","page":"p","download":"d","file":"f","sha512_url":"s"}}"#;
+        let saved = r#"{"checked_at":1,"latest":{"version":"hucflix-test-9","page":"p","download":"d","file":"f","sha512_url":"s","sig_url":"g"}}"#;
         let state = State::from_json(Some(saved));
         let latest = state.latest.clone().unwrap();
         assert_eq!(latest.display(), "Hucflix 9");
         assert_eq!(latest.sha512_url.as_deref(), Some("s"));
+        assert_eq!(latest.sig_url.as_deref(), Some("g"));
         assert!(latest.installable());
         assert_eq!(
             state.offer("hucflix-test-8").map(|r| r.display()),

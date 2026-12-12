@@ -120,29 +120,65 @@ async fn expected_checksum(http: &reqwest::Client, release: &Release) -> Result<
 }
 
 /// Downloads the release's file for this computer into `staging`, telling `progress` how much
-/// has come (0 to 1), and keeps it only when it matches the release's checksum.
+/// has come (0 to 1), and keeps it only when it matches the release's checksum. A Hucflix
+/// release must also carry a valid Ed25519 signature of the file, checked with
+/// `HUCFLIX_ED25519_PUBLIC_KEY`.
 pub async fn download(
     http: &reqwest::Client,
     release: &Release,
     staging: &Path,
     progress: impl Fn(f32),
 ) -> Result<PathBuf, String> {
+    download_with_key(
+        http,
+        release,
+        staging,
+        progress,
+        &crate::updates::HUCFLIX_ED25519_PUBLIC_KEY,
+    )
+    .await
+}
+
+/// `download`, with the Ed25519 public key injectable so tests can sign with their own pair.
+async fn download_with_key(
+    http: &reqwest::Client,
+    release: &Release,
+    staging: &Path,
+    progress: impl Fn(f32),
+    public_key: &[u8; 32],
+) -> Result<PathBuf, String> {
     let (Some(url), Some(file)) = (&release.download, &release.file) else {
         return Err(tr::tr!("This version has no download for this computer"));
     };
     let expected = expected_checksum(http, release).await?;
     let path = staging.join(file);
-    let result =
-        fetch(http, url, &path, progress, &expected)
-            .await
-            .and_then(|hex| match &expected {
-                Checksum::Sha256(want) | Checksum::Sha512(want)
-                    if hex.eq_ignore_ascii_case(want) =>
-                {
-                    Ok(())
-                }
-                _ => Err(tr::tr!("The download did not match its checksum")),
-            });
+    let result = async {
+        let hex = fetch(http, url, &path, progress, &expected).await?;
+        match &expected {
+            Checksum::Sha256(want) | Checksum::Sha512(want) if hex.eq_ignore_ascii_case(want) => {}
+            _ => return Err(tr::tr!("The download did not match its checksum")),
+        }
+        // On the Hucflix channel the checksum alone only proves the file isn't corrupt; the
+        // signature proves it was published by whoever holds the private key.
+        if release.sha512_url.is_some() {
+            let signature = release
+                .sig_url
+                .as_ref()
+                .ok_or_else(|| tr::tr!("The update's signature is missing or invalid"))?;
+            let bytes = http
+                .get(signature)
+                .send()
+                .await
+                .and_then(reqwest::Response::error_for_status)
+                .map_err(|e| tr::tr!("Could not download the update ({e})", e))?
+                .bytes()
+                .await
+                .map_err(|e| tr::tr!("Could not download the update ({e})", e))?;
+            verify_signature(&path, &bytes, public_key)?;
+        }
+        Ok(())
+    }
+    .await;
     match result {
         Ok(()) => Ok(path),
         Err(e) => {
@@ -150,6 +186,19 @@ pub async fn download(
             Err(e)
         }
     }
+}
+
+/// Whether `signature` is the Ed25519 signature of `file`'s exact contents under
+/// `public_key`. A signature that isn't 64 bytes is refused like an invalid one.
+fn verify_signature(file: &Path, signature: &[u8], public_key: &[u8; 32]) -> Result<(), String> {
+    let refused = || tr::tr!("The update's signature is missing or invalid");
+    if signature.len() != 64 {
+        return Err(refused());
+    }
+    let bytes = std::fs::read(file).map_err(|e| e.to_string())?;
+    ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, public_key)
+        .verify(&bytes, signature)
+        .map_err(|_| refused())
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -496,6 +545,7 @@ mod tests {
             file: Some("RomP.zip".into()),
             digest,
             sha512_url: None,
+            sig_url: None,
         }
     }
 
@@ -514,8 +564,13 @@ mod tests {
             .collect()
     }
 
-    /// Serves the download at /RomP.zip and its `.sha512` file at /RomP.zip.sha512.
-    async fn serve_hucflix(body: &'static [u8], checksum: String) -> wiremock::MockServer {
+    /// Serves the download at /RomP.zip, its `.sha512` at /RomP.zip.sha512 and its `.sig`
+    /// at /RomP.zip.sig, when `sig` is given.
+    async fn serve_hucflix(
+        body: &'static [u8],
+        checksum: String,
+        sig: Option<Vec<u8>>,
+    ) -> wiremock::MockServer {
         let server = wiremock::MockServer::start().await;
         wiremock::Mock::given(wiremock::matchers::path("/RomP.zip"))
             .respond_with(wiremock::ResponseTemplate::new(200).set_body_bytes(body))
@@ -528,6 +583,12 @@ mod tests {
             )
             .mount(&server)
             .await;
+        if let Some(sig) = sig {
+            wiremock::Mock::given(wiremock::matchers::path("/RomP.zip.sig"))
+                .respond_with(wiremock::ResponseTemplate::new(200).set_body_bytes(sig))
+                .mount(&server)
+                .await;
+        }
         server
     }
 
@@ -539,18 +600,33 @@ mod tests {
             file: Some("RomP-nightly-windows-x86_64.zip".into()),
             digest: None,
             sha512_url: Some(format!("{}/RomP.zip.sha512", server.uri())),
+            sig_url: Some(format!("{}/RomP.zip.sig", server.uri())),
         }
     }
 
+    /// A throwaway Ed25519 key pair for tests, never the real Hucflix private key.
+    fn test_key_pair() -> (ring::signature::Ed25519KeyPair, [u8; 32]) {
+        use ring::signature::KeyPair;
+        let rng = ring::rand::SystemRandom::new();
+        let doc = ring::signature::Ed25519KeyPair::generate_pkcs8(&rng).unwrap();
+        let pair = ring::signature::Ed25519KeyPair::from_pkcs8(doc.as_ref()).unwrap();
+        let mut public = [0u8; 32];
+        public.copy_from_slice(pair.public_key().as_ref());
+        (pair, public)
+    }
+
     #[tokio::test]
-    async fn a_hucflix_download_that_matches_its_sha512_file_is_kept() {
-        let server = serve_hucflix(b"new romp", sha512_hex(b"new romp")).await;
+    async fn a_hucflix_download_that_matches_its_sha512_and_signature_is_kept() {
+        let (pair, public) = test_key_pair();
+        let sig = pair.sign(b"new romp").as_ref().to_vec();
+        let server = serve_hucflix(b"new romp", sha512_hex(b"new romp"), Some(sig)).await;
         let staging = tempfile::tempdir().unwrap();
-        let file = download(
+        let file = download_with_key(
             &reqwest::Client::new(),
             &hucflix_offered(&server),
             staging.path(),
             |_| {},
+            &public,
         )
         .await
         .unwrap();
@@ -559,7 +635,25 @@ mod tests {
 
     #[tokio::test]
     async fn a_hucflix_download_with_a_wrong_sha512_is_refused() {
-        let server = serve_hucflix(b"tampered", sha512_hex(b"new romp")).await;
+        let (pair, public) = test_key_pair();
+        let sig = pair.sign(b"new romp").as_ref().to_vec();
+        let server = serve_hucflix(b"tampered", sha512_hex(b"new romp"), Some(sig)).await;
+        let staging = tempfile::tempdir().unwrap();
+        let result = download_with_key(
+            &reqwest::Client::new(),
+            &hucflix_offered(&server),
+            staging.path(),
+            |_| {},
+            &public,
+        )
+        .await;
+        assert!(result.is_err());
+        assert_eq!(left_in(staging.path()), 0);
+    }
+
+    #[tokio::test]
+    async fn a_hucflix_download_without_a_readable_sha512_file_is_refused() {
+        let server = serve_hucflix(b"new romp", "not a checksum".into(), None).await;
         let staging = tempfile::tempdir().unwrap();
         let result = download(
             &reqwest::Client::new(),
@@ -573,8 +667,17 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_hucflix_download_without_a_readable_sha512_file_is_refused() {
-        let server = serve_hucflix(b"new romp", "not a checksum".into()).await;
+    async fn a_hucflix_download_without_a_sig_asset_is_refused() {
+        // The release lists no .sig at all.
+        let server = serve_hucflix(b"new romp", sha512_hex(b"new romp"), None).await;
+        let staging = tempfile::tempdir().unwrap();
+        let mut release = hucflix_offered(&server);
+        release.sig_url = None;
+        let result = download(&reqwest::Client::new(), &release, staging.path(), |_| {}).await;
+        assert!(result.is_err());
+        assert_eq!(left_in(staging.path()), 0);
+        // The release lists a .sig but it cannot be downloaded.
+        let server = serve_hucflix(b"new romp", sha512_hex(b"new romp"), None).await;
         let staging = tempfile::tempdir().unwrap();
         let result = download(
             &reqwest::Client::new(),
@@ -585,6 +688,133 @@ mod tests {
         .await;
         assert!(result.is_err());
         assert_eq!(left_in(staging.path()), 0);
+    }
+
+    #[tokio::test]
+    async fn a_hucflix_download_with_a_truncated_sig_is_refused() {
+        let (pair, public) = test_key_pair();
+        let mut sig = pair.sign(b"new romp").as_ref().to_vec();
+        sig.truncate(63);
+        let server = serve_hucflix(b"new romp", sha512_hex(b"new romp"), Some(sig)).await;
+        let staging = tempfile::tempdir().unwrap();
+        let result = download_with_key(
+            &reqwest::Client::new(),
+            &hucflix_offered(&server),
+            staging.path(),
+            |_| {},
+            &public,
+        )
+        .await;
+        assert!(result.is_err());
+        assert_eq!(left_in(staging.path()), 0);
+    }
+
+    #[tokio::test]
+    async fn a_hucflix_download_changed_by_one_byte_after_signing_is_refused() {
+        let (pair, public) = test_key_pair();
+        let sig = pair.sign(b"new romp").as_ref().to_vec();
+        // The checksum matches the tampered file, so only the signature can refuse it.
+        let server = serve_hucflix(b"new romq", sha512_hex(b"new romq"), Some(sig)).await;
+        let staging = tempfile::tempdir().unwrap();
+        let result = download_with_key(
+            &reqwest::Client::new(),
+            &hucflix_offered(&server),
+            staging.path(),
+            |_| {},
+            &public,
+        )
+        .await;
+        assert!(result.is_err());
+        assert_eq!(left_in(staging.path()), 0);
+    }
+
+    #[tokio::test]
+    async fn a_hucflix_download_signed_by_another_key_is_refused() {
+        let (signer, _) = test_key_pair();
+        let (_, other_public) = test_key_pair();
+        let sig = signer.sign(b"new romp").as_ref().to_vec();
+        let server = serve_hucflix(b"new romp", sha512_hex(b"new romp"), Some(sig)).await;
+        let staging = tempfile::tempdir().unwrap();
+        let result = download_with_key(
+            &reqwest::Client::new(),
+            &hucflix_offered(&server),
+            staging.path(),
+            |_| {},
+            &other_public,
+        )
+        .await;
+        assert!(result.is_err());
+        assert_eq!(left_in(staging.path()), 0);
+    }
+
+    #[test]
+    fn an_openssl_ed25519_signature_is_accepted() {
+        // The publishing side signs with `openssl pkeyutl -sign -rawin`; make a test key and
+        // a signed file that way in a temp dir, never touching the real Hucflix key.
+        let dir = tempfile::tempdir().unwrap();
+        let key = dir.path().join("test-ed25519.pem");
+        let file = dir.path().join("RomP-nightly-windows-x86_64.zip");
+        let sig = dir.path().join("RomP-nightly-windows-x86_64.zip.sig");
+        let run = |program: &str, args: &[&std::ffi::OsStr]| {
+            let out = std::process::Command::new(program)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{program} failed: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        };
+        run(
+            "openssl",
+            &[
+                "genpkey".as_ref(),
+                "-algorithm".as_ref(),
+                "ed25519".as_ref(),
+                "-out".as_ref(),
+                &key.as_os_str(),
+            ],
+        );
+        std::fs::write(&file, b"signed by openssl").unwrap();
+        run(
+            "openssl",
+            &[
+                "pkeyutl".as_ref(),
+                "-sign".as_ref(),
+                "-rawin".as_ref(),
+                "-inkey".as_ref(),
+                &key.as_os_str(),
+                "-in".as_ref(),
+                &file.as_os_str(),
+                "-out".as_ref(),
+                &sig.as_os_str(),
+            ],
+        );
+        // The raw public key is the last 32 bytes of the DER SubjectPublicKeyInfo.
+        let der = dir.path().join("pub.der");
+        run(
+            "openssl",
+            &[
+                "pkey".as_ref(),
+                "-in".as_ref(),
+                &key.as_os_str(),
+                "-pubout".as_ref(),
+                "-outform".as_ref(),
+                "DER".as_ref(),
+                "-out".as_ref(),
+                &der.as_os_str(),
+            ],
+        );
+        let der = std::fs::read(&der).unwrap();
+        let mut public = [0u8; 32];
+        public.copy_from_slice(&der[der.len() - 32..]);
+        let signature = std::fs::read(&sig).unwrap();
+        assert_eq!(signature.len(), 64);
+        assert!(verify_signature(&file, &signature, &public).is_ok());
+        // One changed byte and the same signature no longer verifies.
+        std::fs::write(&file, b"signed by openssl!").unwrap();
+        assert!(verify_signature(&file, &signature, &public).is_err());
     }
 
     fn left_in(dir: &Path) -> usize {

@@ -1755,3 +1755,7 @@ msgstr ""
 #: crates/romp-app/src/app/nuzlocke.rs
 msgid "horde"
 msgstr ""
+
+#: crates/romp-app/src/self_update.rs
+msgid "The update's signature is missing or invalid"
+msgstr ""
