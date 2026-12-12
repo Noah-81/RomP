@@ -492,6 +492,7 @@ fn run(args: &Args, frontend: &mut Frontend, link: &Link) -> anyhow::Result<()> 
                 AppMsg::WatchNuzlocke(layouts) => {
                     let core_name = args.core.file_stem().and_then(|s| s.to_str());
                     nuzlocke = match core_name {
+                        Some("mgba_libretro") => nuzlocke::Watch::new_gba(&rom),
                         Some("melondsds_libretro") => nuzlocke::Watch::new(&rom, layouts),
                         // The 3DS title id and memory come from the core's RomP extension;
                         // a core without those symbols gets no live tracking, not an error.
@@ -624,6 +625,21 @@ fn run(args: &Args, frontend: &mut Frontend, link: &Link) -> anyhow::Result<()> 
                             frontend,
                         };
                         watch.update(&mut mem, team_due, encounter_due)
+                    } else if watch.is_gba() {
+                        // mGBA exposes both work RAM banks through its libretro memory map.
+                        // SAFETY: the watch only reads these views, between calls into the core.
+                        let (ewram, iwram) = unsafe {
+                            (
+                                romp_cheevos::mapped_region(0x0200_0000),
+                                romp_cheevos::mapped_region(0x0300_0000),
+                            )
+                        };
+                        watch.update_gba(
+                            ewram.unwrap_or_default(),
+                            iwram.unwrap_or_default(),
+                            team_due,
+                            encounter_due,
+                        )
                     } else {
                         let ram =
                             unsafe { core.memory_region(lr::RETRO_MEMORY_SYSTEM_RAM, frontend) };

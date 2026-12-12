@@ -60,6 +60,7 @@ unsafe extern "C" {
     fn romp_rc_game(client: *mut c_void, title: *mut *const c_char, achievements: *mut u32) -> u32;
     fn romp_rc_user_agent_clause(client: *mut c_void, buffer: *mut c_char, size: usize) -> usize;
     fn romp_rc_set_memory_map(map: *const c_void);
+    fn romp_rc_mapped_region(start: usize, length: *mut usize) -> *const u8;
     fn romp_rc_set_core_memory(data: Option<MemoryData>, size: Option<MemorySize>);
     fn romp_rc_catalog_request(
         username: *const c_char,
@@ -126,6 +127,18 @@ unsafe extern "C" {
 /// `map` is null or points to a valid `retro_memory_map` for the duration of the call.
 pub unsafe fn set_memory_map(map: *const c_void) {
     unsafe { romp_rc_set_memory_map(map) }
+}
+
+/// Views a bus region whose start matches a descriptor in the core's memory map.
+///
+/// # Safety
+/// Call on the emulation thread with a loaded game. Drop the slice before any call into
+/// the core or anything that can update the memory map.
+pub unsafe fn mapped_region(start: usize) -> Option<&'static [u8]> {
+    let mut length = 0;
+    let ptr = unsafe { romp_rc_mapped_region(start, &mut length) };
+    (!ptr.is_null() && length <= isize::MAX as usize)
+        .then(|| unsafe { std::slice::from_raw_parts(ptr, length) })
 }
 
 /// The core's `retro_get_memory_data` and `retro_get_memory_size`, used when it has no memory map.

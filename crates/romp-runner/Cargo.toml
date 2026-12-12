@@ -24,6 +24,7 @@ cubeb = "0.38"
 dunce = "1"
 parking_lot = "0.13"
 ringbuf = "0.6"
+sha1 = "0.11"
 sevenz-rust2 = { version = "0.25", default-features = false, features = ["bzip2", "deflate", "ppmd"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
