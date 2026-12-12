@@ -2,6 +2,8 @@ import { Locale, Row, Theme } from "theme.slint";
 import { AchievementItem, AchievementRow } from "achievements.slint";
 import { SlotCard, SlotPicture } from "slots.slint";
 import { Button, ScrollView } from "std-widgets.slint";
+export struct GameRect { x: float, y: float, width: float, height: float }
+export struct GameGeometry { frame: GameRect, large-top-panel: GameRect }
 export struct PortRow { label: string, device: string }
 export struct LookRow { label: string, value: string }
 export struct NuzlockeMember {
@@ -148,6 +150,7 @@ component NuzlockePanel inherits Rectangle {
         vertical-alignment: center;
         color: root.status-kind == 3 ? #e0a080 : root.status-kind == 1 ? #a4d5a8 : #8a8a8a;
         font-size: 12px;
+        overflow: elide;
         text: root.status;
     }
     if root.unverified: Text {
@@ -755,6 +758,9 @@ export component GameWindow inherits Window {
     in property <string> nuzlocke-notice;
     callback start-nuzlocke();
     in property <float> aspect: 4 / 3;
+    in property <bool> large-top;
+    pure callback game-geometry(float, float, float) -> GameGeometry;
+    property <GameGeometry> geometry: root.game-geometry(root.width / 1px, root.height / 1px, root.aspect);
     in property <string> status;
     in property <string> look-label;
     in property <bool> look-open;
@@ -831,10 +837,10 @@ export component GameWindow inherits Window {
             source: root.frame;
             image-fit: fill;
             image-rendering: root.sharp ? ImageRendering.pixelated : ImageRendering.smooth;
-            width: min(parent.width, parent.height * root.aspect);
-            height: self.width / root.aspect;
-            x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
+            x: root.geometry.frame.x * 1px;
+            y: root.geometry.frame.y * 1px;
+            width: root.geometry.frame.width * 1px;
+            height: root.geometry.frame.height * 1px;
         }
 
         TouchArea {
@@ -881,7 +887,7 @@ export component GameWindow inherits Window {
 
         // DS hybrid layout (aspect 2): the touch screen is the lower half of the right
         // third, so the panel sits above it, in the upper half of that third.
-        if root.aspect == 2 && !root.menu-open
+        if !root.large-top && root.aspect == 2 && !root.menu-open
             && (root.nuzlocke-team.length > 0 || root.nuzlocke-encounter.name != ""): NuzlockePanel {
             x: frame.x + 2 * frame.width / 3;
             y: frame.y;
@@ -896,16 +902,15 @@ export component GameWindow inherits Window {
             start-nuzlocke => { root.start-nuzlocke(); }
         }
 
-        // Azahar's large-screen layout (560x240 frame, aspect 7/3): the top screen fills
-        // x 0..5/7 of the frame and the touch screen the lower right (x 5/7..1, y 1/2..1),
-        // so the panel takes the free upper right: x 5/7..1, y 0..1/2, without covering
-        // either screen.
-        if root.aspect > 2.3 && root.aspect < 2.4 && !root.menu-open
+        // Azahar can letterbox the two screens inside its own video frame.
+        // Place the panel in the free corner of the core's screen layout.
+        if root.large-top && !root.menu-open
             && (root.nuzlocke-team.length > 0 || root.nuzlocke-encounter.name != ""): NuzlockePanel {
-            x: frame.x + 5 * frame.width / 7;
-            y: frame.y;
-            width: 2 * frame.width / 7;
-            height: frame.height / 2;
+            x: root.geometry.large-top-panel.x * 1px;
+            y: root.geometry.large-top-panel.y * 1px;
+            width: root.geometry.large-top-panel.width * 1px;
+            height: root.geometry.large-top-panel.height * 1px;
+            clip: true;
             team: root.nuzlocke-team;
             status: root.nuzlocke-status;
             status-kind: root.nuzlocke-status-kind;

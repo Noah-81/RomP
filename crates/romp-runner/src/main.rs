@@ -223,24 +223,31 @@ fn run(args: &Args, frontend: &mut Frontend, link: &Link) -> anyhow::Result<()> 
     lr::set_core_dirs(Some(&system_dir), Some(&args.save_dir));
 
     let vulkan_library = args.vulkan.then(hw_vulkan::library_path);
-    let hw_ctx: Option<Box<dyn lr::HwContextProvider>> = match &vulkan_library {
-        Some(library) => {
+    let gl_ctx = if args.vulkan {
+        None
+    } else {
+        hw_gl::HwGlContext::create(hw_gl::FBO_WIDTH, hw_gl::FBO_HEIGHT)
+            .map_err(|e| warn!("HW GL context unavailable: {e}"))
+            .ok()
+    };
+    let vk_ctx = vulkan_library
+        .as_ref()
+        .map(|library| {
             // Cores that load Vulkan themselves find the same library through this.
             std::env::set_var("LIBVULKAN_PATH", library);
-            let ctx = hw_vulkan::HwVulkanContext::create(library)
+            hw_vulkan::HwVulkanContext::create(library)
                 .with_context(|| format!("Vulkan is unavailable ({})", library.display()))
-                .inspect_err(|e| report_vulkan_failure(link, format!("{e:#}")))?;
-            Some(Box::new(ctx))
-        }
-        None => hw_gl::HwGlContext::create(hw_gl::FBO_WIDTH, hw_gl::FBO_HEIGHT)
-            .map(|ctx| Box::new(ctx) as Box<dyn lr::HwContextProvider>)
-            .map_err(|e| warn!("HW GL context unavailable: {e}"))
-            .ok(),
-    };
+                .inspect_err(|e| report_vulkan_failure(link, format!("{e:#}")))
+        })
+        .transpose()?;
+    let hw_ctx = gl_ctx
+        .as_ref()
+        .map(|ctx| ctx as &dyn lr::HwContextProvider)
+        .or(vk_ctx.as_ref().map(|ctx| ctx as &dyn lr::HwContextProvider));
     if let Some(ctx) = &hw_ctx {
-        // SAFETY: the boxed context outlives the core and is uninstalled before it drops.
+        // SAFETY: the context stays in place and outlives all calls into the core.
         unsafe {
-            lr::install_hw_provider(ctx.as_ref() as *const dyn lr::HwContextProvider as *mut _);
+            lr::install_hw_provider(*ctx as *const dyn lr::HwContextProvider as *mut _);
         };
     }
 
@@ -294,6 +301,11 @@ fn run(args: &Args, frontend: &mut Frontend, link: &Link) -> anyhow::Result<()> 
     if let Some(reset) = lr::take_pending_hw_reset() {
         if let Some(ctx) = &hw_ctx {
             ctx.make_current();
+            if let Some(gl) = &gl_ctx {
+                let geometry = core.av_info(frontend).geometry;
+                gl.grow_framebuffer(geometry.base_width, geometry.base_height)
+                    .context("sizing the OpenGL framebuffer")?;
+            }
             lr::with_frontend_installed(frontend, || ctx.prepare()).map_err(|e| {
                 if let Some(reason) = ctx.failure() {
                     report_vulkan_failure(link, reason);
@@ -552,15 +564,17 @@ fn run(args: &Args, frontend: &mut Frontend, link: &Link) -> anyhow::Result<()> 
             let readback_started = Instant::now();
             if frontend.hw_frame_dirty {
                 frontend.hw_frame_dirty = false;
-                if let Some(ctx) = &hw_ctx {
-                    let (w, h) = if args.vulkan {
-                        (
-                            frontend.hw_frame_width.min(frame::MAX_W),
-                            frontend.hw_frame_height.min(frame::MAX_H),
-                        )
-                    } else {
-                        hw_gl::hw_frame_size(frontend.hw_frame_width, frontend.hw_frame_height)
-                    };
+                let w = frontend.hw_frame_width.min(frame::MAX_W);
+                let h = frontend.hw_frame_height.min(frame::MAX_H);
+                // A core can change geometry while drawing. Discard that frame if the
+                // OpenGL target was too small, then draw into the larger target next time.
+                let resized = match &gl_ctx {
+                    Some(gl) => gl
+                        .grow_framebuffer(w, h)
+                        .context("resizing the OpenGL framebuffer")?,
+                    None => false,
+                };
+                if let Some(ctx) = hw_ctx.filter(|_| !resized) {
                     let pixels = ctx.readback_bgra(w, h);
                     if let Some(reason) = ctx.failure() {
                         error!(

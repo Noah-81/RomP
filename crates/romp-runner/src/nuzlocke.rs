@@ -71,6 +71,7 @@ struct Encounters3ds {
     candidate: Option<(u16, Vec<NuzlockeAdversaire>)>,
     opening: Option<Vec<NuzlockeAdversaire>>,
     sent: bool,
+    outside_battle: bool,
 }
 
 pub struct Watch {
@@ -392,7 +393,7 @@ impl Watch {
             self.encounters_3ds = Encounters3ds::default();
             return None;
         };
-        match wild_battle_3ds(mem, game) {
+        match wild_battle_3ds(mem, game, team) {
             Some(opponents) => {
                 // A SOS ally only adds to the opening; an opening Pokémon gone from the
                 // blocks means another battle replaced it without a frame outside battle.
@@ -404,12 +405,17 @@ impl Watch {
                 if !same_battle {
                     self.encounters_3ds = Encounters3ds::default();
                     self.encounters_3ds.opening = Some(opponents);
-                    self.encounters_3ds.sent = false;
                 }
+                self.encounters_3ds.outside_battle = false;
             }
             None => {
-                self.encounters_3ds = Encounters3ds::default();
-                return None;
+                if self.encounters_3ds.sent && !self.encounters_3ds.outside_battle {
+                    // One transient read should not clear the panel or reopen the battle.
+                    self.encounters_3ds.outside_battle = true;
+                    return None;
+                }
+                let previous = std::mem::take(&mut self.encounters_3ds);
+                return previous.sent.then_some(RunnerMsg::NuzlockeEncounter(None));
             }
         }
         if self.encounters_3ds.sent {
@@ -700,7 +706,7 @@ fn battle_hp_3ds(
     let stride = battle.stride as usize;
     let blocks = battle.blocks as usize;
     // Bounded reads, whatever the table says.
-    if !(1..=4096).contains(&stride) || !(1..=64).contains(&blocks) {
+    if !(0x12..=4096).contains(&stride) || !(1..=64).contains(&blocks) {
         return None;
     }
     let len = stride.checked_mul(blocks)?;
@@ -957,19 +963,20 @@ fn gen5_wild<'a>(
 }
 
 /// The wild opponents of a 3DS battle in progress (souldewapp/souldew, GPL-3.0, gen67.mjs
-/// and addresses.json): Gen 6 reads the wild base only, which a trainer battle leaves
-/// without valid battlers; Gen 7 also requires the in-battle flag and a battle type of 0.
+/// and addresses.json). Gen 6 uses a separate wild base. Gen 7 requires an active
+/// battle flag and a battle type of 0. Both require a player battler from the live party.
 /// The opponents are the battle blocks with slot 12 to 17 ({ u16 species +4, u8 level
 /// +0x10 }), one per slot, five at most (a horde).
 fn wild_battle_3ds(
     mem: &mut dyn WatchMemory,
     game: &NuzlockeLayout3ds,
+    team: &[u8],
 ) -> Option<Vec<NuzlockeAdversaire>> {
     let battle = game.battle.as_ref()?;
     let stride = battle.stride as usize;
     let blocks = battle.blocks as usize;
     // Bounded reads, whatever the table says.
-    if !(1..=4096).contains(&stride) || !(1..=64).contains(&blocks) {
+    if !(0x12..=4096).contains(&stride) || !(1..=64).contains(&blocks) {
         return None;
     }
     let base = *battle.bases.first()?;
@@ -993,12 +1000,18 @@ fn wild_battle_3ds(
     }
     let max_species = if game.gen >= 7 { 807 } else { 721 };
     let mut by_slot: BTreeMap<u8, NuzlockeAdversaire> = BTreeMap::new();
+    let party: Vec<_> = team
+        .chunks_exact(PK67_SIZE)
+        .filter_map(|record| {
+            let data = decrypt_pk67_data(record)?;
+            let stats = decrypt_pk67_stats(record)?;
+            Some((half_word(&data, 0)?, stats[4], half_word(&stats, 10)?))
+        })
+        .collect();
+    let mut player_present = false;
     for i in 0..blocks {
         let at = i * stride;
         let slot = region[at + 0x11];
-        if !(12..=17).contains(&slot) {
-            continue;
-        }
         let species = u16::from_le_bytes(region[at + 4..at + 6].try_into().unwrap());
         let max_hp = u16::from_le_bytes(region[at + 6..at + 8].try_into().unwrap());
         let hp = u16::from_le_bytes(region[at + 8..at + 10].try_into().unwrap());
@@ -1012,10 +1025,22 @@ fn wild_battle_3ds(
         {
             continue;
         }
+        // Overworld data can look like an opponent. Match a player-side block to a
+        // live party member, using max HP since current HP can change during battle.
+        if slot <= 5 {
+            player_present |= party.contains(&(species, level, max_hp));
+            continue;
+        }
+        if !(12..=17).contains(&slot) {
+            continue;
+        }
         by_slot.entry(slot).or_insert(NuzlockeAdversaire {
             national: species,
             niveau: level,
         });
+    }
+    if !player_present {
+        return None;
     }
     let adversaires: Vec<NuzlockeAdversaire> = by_slot.into_values().collect();
     // A horde holds five Pokémon at most; anything else is a doubt.
@@ -1721,6 +1746,36 @@ mod tests {
     }
 
     #[test]
+    fn gen6_clears_the_encounter_after_two_overworld_reads() {
+        let record = make_pk67(0x1111_2222, 650, 6, 21, 21);
+        let mut mem = Test3ds::new(0x0004_0000_0005_5E00);
+        plant_3ds_party(&mut mem, ADRESSE_Y, &[&record]);
+        let mut blocks = vec![None; 12];
+        blocks[0] = Some((650, 21, 21, 6, 0));
+        blocks[1] = Some((16, 10, 12, 3, 12));
+        let mut watch = watch_gen6_wild(&mut mem, &blocks, 259);
+        assert_eq!(watch.update(&mut mem, false, true)[1], None);
+        assert!(matches!(
+            watch.update(&mut mem, false, true)[1],
+            Some(RunnerMsg::NuzlockeEncounter(Some(_)))
+        ));
+        let mut overworld = blocks.clone();
+        overworld[0] = None;
+        let stray = battle_region(580, &overworld);
+        mem.plant(BASE_SAUVAGE_Y, &stray);
+        assert_eq!(watch.update(&mut mem, false, true)[1], None);
+        mem.plant(BASE_SAUVAGE_Y, &battle_region(580, &blocks));
+        assert_eq!(watch.update(&mut mem, false, true)[1], None);
+        mem.plant(BASE_SAUVAGE_Y, &stray);
+        assert_eq!(watch.update(&mut mem, false, true)[1], None);
+        assert_eq!(
+            watch.update(&mut mem, false, true)[1],
+            Some(RunnerMsg::NuzlockeEncounter(None))
+        );
+        assert_eq!(watch.update(&mut mem, false, true)[1], None);
+    }
+
+    #[test]
     fn gen6_horde_sends_all_five_opponents() {
         let record = make_pk67(0x1111_2222, 650, 6, 21, 21);
         let mut mem = Test3ds::new(0x0004_0000_0005_5E00);
@@ -1844,11 +1899,54 @@ mod tests {
     }
 
     #[test]
+    fn gen6_rejects_stray_opponents_and_old_player_blocks() {
+        const ORAS: &str = "000400000011C400";
+        const PARTY: u32 = 0x08CF727C;
+        const WILD: u32 = 0x082041FC;
+        const ZONE: u32 = 0x08187BD4;
+        let record = make_pk67(0x1111_2222, 204, 6, 24, 24);
+        let mut mem = Test3ds::new(0x0004_0000_0011_C400);
+        plant_3ds_party(&mut mem, PARTY, &[&record]);
+        let mut blocks = vec![None; 12];
+        blocks[1] = Some((698, 15, 15, 3, 12));
+        let mut layouts = layouts_3ds_battle(ORAS, 6, &[PARTY], combat_gen6(&[WILD], 12));
+        layouts.games_3ds.get_mut(ORAS).unwrap().zone = Some(ZONE);
+        mem.plant(ZONE, &0u16.to_le_bytes());
+        let mut watch = Watch::new_3ds(layouts).unwrap();
+        for stale_player in [
+            None,
+            Some((650, 24, 24, 6, 0)),
+            Some((204, 24, 24, 5, 0)),
+            Some((204, 23, 23, 6, 0)),
+        ] {
+            blocks[0] = stale_player;
+            mem.plant(WILD, &battle_region(580, &blocks));
+            for _ in 0..3 {
+                assert_eq!(watch.update(&mut mem, false, true)[1], None);
+            }
+        }
+    }
+
+    #[test]
+    fn gen7_rejects_opponent_without_a_player_even_with_wild_flags() {
+        let record = make_pk67(0x5555_6666, 722, 5, 20, 20);
+        let mut mem = Test3ds::new(0x0004_0000_0017_5E00);
+        plant_3ds_party(&mut mem, ADRESSE_LUNE, &[&record]);
+        let mut blocks = vec![None; 24];
+        blocks[12] = Some((300, 8, 12, 3, 12));
+        let mut watch = watch_gen7_wild(&mut mem, &blocks, 259);
+        for _ in 0..3 {
+            assert_eq!(watch.update(&mut mem, false, true)[1], None);
+        }
+    }
+
+    #[test]
     fn a_3ds_doubt_sends_no_encounter() {
         let record = make_pk67(0x1111_2222, 650, 6, 21, 21);
         let base_vide = battle_region(580, &[None; 12]);
         // Six adversaires valides : doute (une horde fait 5 au plus).
         let mut blocs: Vec<Option<(u16, u16, u16, u8, u8)>> = vec![None; 12];
+        blocs[0] = Some((650, 21, 21, 6, 0));
         for i in 0..6 {
             blocs[i + 1] = Some((273 + i as u16, 8, 10, 3, 12 + i as u8));
         }
@@ -1863,20 +1961,22 @@ mod tests {
         mem.plant(ZONE_Y, &259u16.to_le_bytes());
         // Espèce hors limites.
         let mut doute: Vec<Option<(u16, u16, u16, u8, u8)>> = vec![None; 12];
+        doute[0] = blocs[0];
         doute[1] = Some((900, 8, 10, 3, 12));
         mem.plant(BASE_SAUVAGE_Y, &battle_region(580, &doute));
-        assert!(wild_battle_3ds(&mut mem, &layouts.games_3ds[Y]).is_none());
+        assert!(wild_battle_3ds(&mut mem, &layouts.games_3ds[Y], &record).is_none());
         // Six adversaires : doute.
         mem.plant(BASE_SAUVAGE_Y, &battle_region(580, &blocs));
-        assert!(wild_battle_3ds(&mut mem, &layouts.games_3ds[Y]).is_none());
+        assert!(wild_battle_3ds(&mut mem, &layouts.games_3ds[Y], &record).is_none());
         // Base vide : pas de combat.
         mem.plant(BASE_SAUVAGE_Y, &base_vide);
-        assert!(wild_battle_3ds(&mut mem, &layouts.games_3ds[Y]).is_none());
+        assert!(wild_battle_3ds(&mut mem, &layouts.games_3ds[Y], &record).is_none());
         // Sans adresse de zone, aucune rencontre n'est émise même avec un combat sauvage.
         mem.plant(
             BASE_SAUVAGE_Y,
             &battle_region(580, &{
                 let mut b: Vec<Option<(u16, u16, u16, u8, u8)>> = vec![None; 12];
+                b[0] = blocs[0];
                 b[1] = Some((16, 10, 12, 3, 12));
                 b
             }),

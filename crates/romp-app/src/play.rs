@@ -9,7 +9,7 @@ use crate::prefs::Preferences;
 use crate::restore::{Observed, Placement};
 use crate::session::{Session, SessionConfig, SessionEvent};
 use crate::GameWindow;
-use crate::{LookRow, PortRow};
+use crate::{GameGeometry, GameRect, LookRow, PortRow};
 use anyhow::Context;
 use romp_proto::msg::{
     AppMsg, NuzlockeEncounter, NuzlockeLayouts, NuzlockeTeam, RunnerMsg, FAST_FORWARD_UNLIMITED,
@@ -428,6 +428,35 @@ fn slot_button_move(
 /// Command-W on a Mac, which Slint reports as Control there, and Control-W elsewhere.
 fn closes_window(text: &str, mods: crate::mapping::Mods) -> bool {
     mods.ctrl && !mods.alt && !mods.meta && matches!(text, "w" | "W" | "\u{17}")
+}
+
+fn fit_rect(width: f32, height: f32, aspect: f32) -> GameRect {
+    let fitted_width = width.min(height * aspect);
+    let fitted_height = fitted_width / aspect;
+    GameRect {
+        x: (width - fitted_width) / 2.0,
+        y: (height - fitted_height) / 2.0,
+        width: fitted_width,
+        height: fitted_height,
+    }
+}
+
+/// Logical window coordinates shared by the image and the pointer area.
+fn game_geometry(window_width: f32, window_height: f32, aspect: f32) -> GameGeometry {
+    let frame = fit_rect(window_width, window_height, aspect);
+    // Azahar fits a 400×240 top screen beside a 160×120 touch screen within
+    // the video frame, which can itself contain black bars.
+    let screens = fit_rect(frame.width, frame.height, 7.0 / 3.0);
+    let large_top_panel = GameRect {
+        x: frame.x + screens.x + screens.width * (5.0 / 7.0),
+        y: frame.y + screens.y,
+        width: screens.width * (2.0 / 7.0),
+        height: screens.height / 2.0,
+    };
+    GameGeometry {
+        frame,
+        large_top_panel,
+    }
 }
 
 fn stepped_volume(volume: u8, delta: i32) -> u8 {
@@ -1446,6 +1475,8 @@ pub fn launch(
     }
     ui.set_game_title(format!("{} — Rompagnons", opts.title).into());
     ui.set_game_name(opts.title.clone().into());
+    ui.set_large_top(opts.screen_layout == ScreenLayout::LargeTop);
+    ui.on_game_geometry(game_geometry);
     ui.set_mouse_mode(opts.mouse);
     ui.set_menu_key(if opts.computer { "F12" } else { "Esc" }.into());
     ui.set_has_achievements(tracks_achievements);
@@ -2233,6 +2264,38 @@ fn flash_for(ui: &GameWindow, text: String, shown_for: Duration) {
 
 #[cfg(test)]
 mod tests {
+    use super::game_geometry;
+
+    #[test]
+    fn large_top_panel_stays_in_the_free_corner_of_the_visible_frame() {
+        for (window, expected_origin) in [
+            ((560.0, 240.0), (0.0, 0.0)),
+            ((1500.0, 240.0), (470.0, 0.0)),
+            ((560.0, 720.0), (0.0, 240.0)),
+        ] {
+            let layout = game_geometry(window.0, window.1, 7.0 / 3.0);
+            let f = layout.frame;
+            let p = layout.large_top_panel;
+            let near = |a: f32, b: f32| (a - b).abs() < 0.001;
+            assert!(near(f.x, expected_origin.0) && near(f.y, expected_origin.1));
+            assert!(near(f.width, 560.0) && near(f.height, 240.0));
+            assert!(near(p.x, f.x + 400.0) && near(p.y, f.y));
+            assert!(near(p.x + p.width, f.x + f.width));
+            assert!(near(p.y + p.height, f.y + 120.0));
+        }
+    }
+
+    #[test]
+    fn large_top_panel_accounts_for_black_bars_inside_the_core_frame() {
+        let layout = game_geometry(1500.0, 280.0, 2.0);
+        let f = layout.frame;
+        let p = layout.large_top_panel;
+        assert_eq!((f.x, f.y, f.width, f.height), (470.0, 0.0, 560.0, 280.0));
+        assert_eq!((p.x, p.width), (870.0, 160.0));
+        assert!((p.y - 20.0).abs() < 0.001);
+        assert!((p.height - 120.0).abs() < 0.001);
+    }
+
     #[test]
     fn only_a_silent_death_before_the_first_frame_on_vulkan_blames_the_graphics() {
         use super::died_early_on_vulkan as died;

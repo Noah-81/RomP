@@ -2,10 +2,15 @@ use romp_libretro::{
     HwContextProvider, RETRO_HW_CONTEXT_OPENGL, RETRO_HW_CONTEXT_OPENGLES2,
     RETRO_HW_CONTEXT_OPENGLES3, RETRO_HW_CONTEXT_OPENGL_CORE,
 };
-use std::ffi::c_void;
+use std::{cell::Cell, ffi::c_void};
 
 #[allow(dead_code)]
 mod gl {
+    pub const TEXTURE_BINDING_2D: u32 = 0x8069;
+    pub const RENDERBUFFER_BINDING: u32 = 0x8CA7;
+    pub const READ_FRAMEBUFFER_BINDING: u32 = 0x8CAA;
+    pub const PIXEL_UNPACK_BUFFER: u32 = 0x88EC;
+    pub const PIXEL_UNPACK_BUFFER_BINDING: u32 = 0x88EF;
     pub const TEXTURE_2D: u32 = 0x0DE1;
     pub const TEXTURE_MIN_FILTER: u32 = 0x2801;
     pub const TEXTURE_MAG_FILTER: u32 = 0x2800;
@@ -56,6 +61,7 @@ type MapBufferFn = unsafe extern "C" fn(target: u32, access: u32) -> *mut c_void
 type UnmapBufferFn = unsafe extern "C" fn(target: u32) -> u8;
 
 struct GlVtable {
+    get_integer: unsafe extern "C" fn(u32, *mut i32),
     gen_framebuffers: GenFn,
     bind_framebuffer: BindFn,
     delete_framebuffers: DeleteFn,
@@ -74,7 +80,6 @@ struct GlVtable {
     read_pixels: ReadPixelsFn,
     #[cfg(target_os = "linux")]
     gen_buffers: GenFn,
-    #[cfg(target_os = "linux")]
     bind_buffer: BindFn,
     #[cfg(target_os = "linux")]
     buffer_data: BufferDataFn,
@@ -99,6 +104,7 @@ impl GlVtable {
             }};
         }
         Ok(Self {
+            get_integer: sym!("glGetIntegerv", unsafe extern "C" fn(u32, *mut i32)),
             gen_framebuffers: sym!("glGenFramebuffers", GenFn),
             bind_framebuffer: sym!("glBindFramebuffer", BindFn),
             delete_framebuffers: sym!("glDeleteFramebuffers", DeleteFn),
@@ -117,7 +123,6 @@ impl GlVtable {
             read_pixels: sym!("glReadPixels", ReadPixelsFn),
             #[cfg(target_os = "linux")]
             gen_buffers: sym!("glGenBuffers", GenFn),
-            #[cfg(target_os = "linux")]
             bind_buffer: sym!("glBindBuffer", BindFn),
             #[cfg(target_os = "linux")]
             buffer_data: sym!("glBufferData", BufferDataFn),
@@ -137,14 +142,13 @@ pub struct HwGlContext {
     fbo: u32,
     texture: u32,
     depth_rb: u32,
-    fbo_width: u32,
-    fbo_height: u32,
+    fbo_size: Cell<(u32, u32)>,
     #[cfg(target_os = "linux")]
     pbo: [u32; 2],
     #[cfg(target_os = "linux")]
     pbo_index: std::cell::Cell<usize>,
     #[cfg(target_os = "linux")]
-    pbo_primed: std::cell::Cell<bool>,
+    pbo_size: Cell<(u32, u32)>,
 }
 
 impl HwGlContext {
@@ -158,14 +162,13 @@ impl HwGlContext {
             fbo: 0,
             texture: 0,
             depth_rb: 0,
-            fbo_width: 0,
-            fbo_height: 0,
+            fbo_size: Cell::new((0, 0)),
             #[cfg(target_os = "linux")]
             pbo: [0, 0],
             #[cfg(target_os = "linux")]
             pbo_index: std::cell::Cell::new(0),
             #[cfg(target_os = "linux")]
-            pbo_primed: std::cell::Cell::new(false),
+            pbo_size: Cell::new((0, 0)),
         };
         ctx.alloc_fbo(width, height)?;
         Ok(ctx)
@@ -179,17 +182,6 @@ impl HwGlContext {
 
             (self.gl.gen_textures)(1, &mut self.texture);
             (self.gl.bind_texture)(gl::TEXTURE_2D, self.texture);
-            (self.gl.tex_image_2d)(
-                gl::TEXTURE_2D,
-                0,
-                gl::RGBA8 as i32,
-                width as i32,
-                height as i32,
-                0,
-                gl::RGBA,
-                gl::UNSIGNED_BYTE,
-                std::ptr::null(),
-            );
             (self.gl.tex_parameteri)(gl::TEXTURE_2D, gl::TEXTURE_MIN_FILTER, gl::LINEAR as i32);
             (self.gl.tex_parameteri)(gl::TEXTURE_2D, gl::TEXTURE_MAG_FILTER, gl::LINEAR as i32);
             (self.gl.framebuffer_texture_2d)(
@@ -202,12 +194,6 @@ impl HwGlContext {
 
             (self.gl.gen_renderbuffers)(1, &mut self.depth_rb);
             (self.gl.bind_renderbuffer)(gl::RENDERBUFFER, self.depth_rb);
-            (self.gl.renderbuffer_storage)(
-                gl::RENDERBUFFER,
-                gl::DEPTH_COMPONENT24,
-                width as i32,
-                height as i32,
-            );
             (self.gl.framebuffer_renderbuffer)(
                 gl::FRAMEBUFFER,
                 gl::DEPTH_ATTACHMENT,
@@ -215,31 +201,67 @@ impl HwGlContext {
                 self.depth_rb,
             );
 
-            let status = (self.gl.check_framebuffer_status)(gl::FRAMEBUFFER);
+            #[cfg(target_os = "linux")]
+            (self.gl.gen_buffers)(2, self.pbo.as_mut_ptr());
+        }
+        self.grow_framebuffer(width, height)?;
+        Ok(())
+    }
+
+    /// Keep the framebuffer name given to the core while growing its storage.
+    /// Returns true if the storage grew and needs a fresh draw.
+    pub fn grow_framebuffer(&self, width: u32, height: u32) -> anyhow::Result<bool> {
+        let current = self.fbo_size.get();
+        let (width, height) = framebuffer_size(current, (width, height));
+        if (width, height) == current {
+            return Ok(false);
+        }
+
+        self.platform.make_current();
+        unsafe {
+            let binding = |name| {
+                let mut value = 0;
+                (self.gl.get_integer)(name, &mut value);
+                value as u32
+            };
+            let texture = binding(gl::TEXTURE_BINDING_2D);
+            let renderbuffer = binding(gl::RENDERBUFFER_BINDING);
+            let read_framebuffer = binding(gl::READ_FRAMEBUFFER_BINDING);
+            let unpack_buffer = binding(gl::PIXEL_UNPACK_BUFFER_BINDING);
+            (self.gl.bind_buffer)(gl::PIXEL_UNPACK_BUFFER, 0);
+            (self.gl.bind_texture)(gl::TEXTURE_2D, self.texture);
+            (self.gl.tex_image_2d)(
+                gl::TEXTURE_2D,
+                0,
+                gl::RGBA8 as i32,
+                width as i32,
+                height as i32,
+                0,
+                gl::RGBA,
+                gl::UNSIGNED_BYTE,
+                std::ptr::null(),
+            );
+            (self.gl.bind_renderbuffer)(gl::RENDERBUFFER, self.depth_rb);
+            (self.gl.renderbuffer_storage)(
+                gl::RENDERBUFFER,
+                gl::DEPTH_COMPONENT24,
+                width as i32,
+                height as i32,
+            );
+            (self.gl.bind_framebuffer)(gl::READ_FRAMEBUFFER, self.fbo);
+            let status = (self.gl.check_framebuffer_status)(gl::READ_FRAMEBUFFER);
+            (self.gl.bind_framebuffer)(gl::READ_FRAMEBUFFER, read_framebuffer);
+            (self.gl.bind_renderbuffer)(gl::RENDERBUFFER, renderbuffer);
+            (self.gl.bind_texture)(gl::TEXTURE_2D, texture);
+            (self.gl.bind_buffer)(gl::PIXEL_UNPACK_BUFFER, unpack_buffer);
             if status != gl::FRAMEBUFFER_COMPLETE {
                 anyhow::bail!("GL FBO incomplete: 0x{status:x}");
             }
         }
-        self.fbo_width = width;
-        self.fbo_height = height;
+        self.fbo_size.set((width, height));
         #[cfg(target_os = "linux")]
-        unsafe {
-            let size = (width as usize) * (height as usize) * 4;
-            (self.gl.gen_buffers)(2, self.pbo.as_mut_ptr());
-            for &pbo in &self.pbo {
-                (self.gl.bind_buffer)(gl::PIXEL_PACK_BUFFER, pbo);
-                (self.gl.buffer_data)(
-                    gl::PIXEL_PACK_BUFFER,
-                    size as isize,
-                    std::ptr::null(),
-                    gl::STREAM_READ,
-                );
-            }
-            (self.gl.bind_buffer)(gl::PIXEL_PACK_BUFFER, 0);
-            self.pbo_index.set(0);
-            self.pbo_primed.set(false);
-        }
-        Ok(())
+        self.pbo_size.set((0, 0));
+        Ok(true)
     }
 }
 
@@ -268,8 +290,9 @@ impl HwContextProvider for HwGlContext {
 
     #[cfg(not(target_os = "linux"))]
     fn readback_bgra(&self, width: u32, height: u32) -> Vec<u8> {
-        let w = width.min(self.fbo_width);
-        let h = height.min(self.fbo_height);
+        let (fbo_width, fbo_height) = self.fbo_size.get();
+        let w = width.min(fbo_width);
+        let h = height.min(fbo_height);
         let stride = (w * 4) as usize;
         let mut pixels = vec![0u8; stride * h as usize];
 
@@ -292,8 +315,9 @@ impl HwContextProvider for HwGlContext {
 
     #[cfg(target_os = "linux")]
     fn readback_bgra(&self, width: u32, height: u32) -> Vec<u8> {
-        let w = width.min(self.fbo_width);
-        let h = height.min(self.fbo_height);
+        let (fbo_width, fbo_height) = self.fbo_size.get();
+        let w = width.min(fbo_width);
+        let h = height.min(fbo_height);
         let stride = (w * 4) as usize;
         let size = stride * h as usize;
         let mut pixels = vec![0u8; size];
@@ -301,7 +325,19 @@ impl HwContextProvider for HwGlContext {
         self.platform.make_current();
         let cur = self.pbo_index.get();
         let prev = 1 - cur;
+        let same_size = self.pbo_size.replace((w, h)) == (w, h);
         unsafe {
+            if !same_size {
+                for &pbo in &self.pbo {
+                    (self.gl.bind_buffer)(gl::PIXEL_PACK_BUFFER, pbo);
+                    (self.gl.buffer_data)(
+                        gl::PIXEL_PACK_BUFFER,
+                        size as isize,
+                        std::ptr::null(),
+                        gl::STREAM_READ,
+                    );
+                }
+            }
             (self.gl.bind_framebuffer)(gl::READ_FRAMEBUFFER, self.fbo);
             (self.gl.bind_buffer)(gl::PIXEL_PACK_BUFFER, self.pbo[cur]);
             (self.gl.read_pixels)(
@@ -313,7 +349,7 @@ impl HwContextProvider for HwGlContext {
                 gl::UNSIGNED_BYTE,
                 std::ptr::null_mut(),
             );
-            if self.pbo_primed.get() {
+            if same_size {
                 (self.gl.bind_buffer)(gl::PIXEL_PACK_BUFFER, self.pbo[prev]);
                 let ptr = (self.gl.map_buffer)(gl::PIXEL_PACK_BUFFER, gl::READ_ONLY) as *const u8;
                 if !ptr.is_null() {
@@ -321,8 +357,6 @@ impl HwContextProvider for HwGlContext {
                     (self.gl.unmap_buffer)(gl::PIXEL_PACK_BUFFER);
                 }
                 flip_rows(&mut pixels, stride, h as usize);
-            } else {
-                self.pbo_primed.set(true);
             }
             (self.gl.bind_buffer)(gl::PIXEL_PACK_BUFFER, 0);
         }
@@ -740,18 +774,25 @@ use platform_impl::Platform;
 pub const FBO_WIDTH: u32 = 1920;
 pub const FBO_HEIGHT: u32 = 1080;
 
-pub fn hw_frame_size(width: u32, height: u32) -> (u32, u32) {
-    (width.min(FBO_WIDTH), height.min(FBO_HEIGHT))
+fn framebuffer_size(current: (u32, u32), required: (u32, u32)) -> (u32, u32) {
+    use romp_proto::frame::{MAX_H, MAX_W};
+
+    (
+        current.0.max(required.0.min(MAX_W)),
+        current.1.max(required.1.min(MAX_H)),
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use romp_proto::frame::{MAX_H, MAX_W};
 
     #[test]
-    fn hw_frame_size_is_clamped_to_the_fbo() {
-        assert_eq!(hw_frame_size(640, 480), (640, 480));
-        assert_eq!(hw_frame_size(2560, 1440), (FBO_WIDTH, FBO_HEIGHT));
-        assert_eq!(hw_frame_size(1920, 1088), (1920, FBO_HEIGHT));
+    fn framebuffer_grows_to_fit_the_frame_within_the_shared_buffer_limits() {
+        let initial = (FBO_WIDTH, FBO_HEIGHT);
+        assert_eq!(framebuffer_size(initial, (640, 480)), initial);
+        assert_eq!(framebuffer_size(initial, (2800, 1200)), (2800, 1200));
+        assert_eq!(framebuffer_size(initial, (7200, 4800)), (MAX_W, MAX_H));
     }
 }
