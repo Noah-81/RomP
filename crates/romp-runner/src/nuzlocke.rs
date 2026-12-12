@@ -1,3 +1,6 @@
+#[path = "nuzlocke_gba.rs"]
+mod gba;
+
 use romp_proto::msg::{
     NuzlockeAdversaire, NuzlockeEncounter, NuzlockeLayout, NuzlockeLayout3ds, NuzlockeLayouts,
     NuzlockeTeam, RunnerMsg,
@@ -85,6 +88,7 @@ enum Source {
     Known(NuzlockeLayout),
     Detect(Detect),
     ThreeDs(ThreeDs),
+    Gba(gba::Gba),
 }
 
 struct Detect {
@@ -140,6 +144,42 @@ impl Watch {
                 found: None,
             }),
         ))
+    }
+
+    pub fn new_gba(rom: &LoadedRom) -> Option<Self> {
+        let (code, gba) = gba::Gba::new(rom)?;
+        Some(Self::with_source(code, Source::Gba(gba)))
+    }
+
+    pub fn is_gba(&self) -> bool {
+        matches!(self.source, Source::Gba(_))
+    }
+
+    pub fn update_gba(
+        &mut self,
+        ewram: &[u8],
+        iwram: &[u8],
+        team_due: bool,
+        encounter_due: bool,
+    ) -> [Option<RunnerMsg>; 2] {
+        let Source::Gba(gba) = &mut self.source else {
+            return [None, None];
+        };
+        let sample = gba.read(ewram, iwram, team_due, encounter_due);
+        let team = if team_due {
+            sample
+                .team
+                .as_deref()
+                .and_then(|bytes| self.update_team(bytes))
+        } else {
+            None
+        };
+        let encounter = if encounter_due {
+            self.confirm_encounter(sample.wild, sample.team.as_deref().unwrap_or_default())
+        } else {
+            None
+        };
+        [team, encounter]
     }
 
     /// A 3DS watch: the title id comes from the core at run time, not from a ROM header,
@@ -200,6 +240,7 @@ impl Watch {
             }
             Source::ThreeDs(_) => true,
             Source::Detect(_) => false,
+            Source::Gba(gba) => gba.has_battle(),
         };
         if !worth {
             return false;
@@ -235,7 +276,7 @@ impl Watch {
             }
             // A detected team gets no battle or encounter tracking.
             Source::Detect(detect) => (detect.update(ram, team_due).unwrap_or(&[]), None, false),
-            Source::ThreeDs(_) => unreachable!("handled above"),
+            Source::ThreeDs(_) | Source::Gba(_) => unreachable!("handled separately"),
         };
         if let Some(bytes) = overlay.as_deref() {
             team_bytes = bytes;
@@ -303,6 +344,14 @@ impl Watch {
                 Some((key, battle.opponent.to_vec()))
             })
         };
+        self.confirm_encounter(wild, team)
+    }
+
+    fn confirm_encounter(
+        &mut self,
+        wild: Option<(EncounterKey, Vec<u8>)>,
+        team: &[u8],
+    ) -> Option<RunnerMsg> {
         let key = wild.as_ref().map(|(key, _)| *key);
         let previous = std::mem::replace(&mut self.encounters.candidate, key);
         if key != previous || key.map(|key| key.pid) == self.encounters.active_pid {

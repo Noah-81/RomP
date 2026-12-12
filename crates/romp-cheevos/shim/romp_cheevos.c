@@ -64,6 +64,21 @@ void romp_rc_set_memory_map(const struct retro_memory_map* map) {
   has_map = 1;
 }
 
+/* Read a core's named bus region without initializing an achievement session. */
+const uint8_t* romp_rc_mapped_region(size_t start, size_t* length) {
+  unsigned i;
+  for (i = 0; i < map_count; i++) {
+    const struct retro_memory_descriptor* desc = &map_descriptors[i];
+    if (desc->start == start && desc->ptr && desc->len &&
+        (!desc->addrspace || !*desc->addrspace)) {
+      *length = desc->len;
+      return (const uint8_t*)desc->ptr + desc->offset;
+    }
+  }
+  *length = 0;
+  return NULL;
+}
+
 void romp_rc_set_core_memory(romp_get_memory_data data, romp_get_memory_size size) {
   get_data = data;
   get_size = size;

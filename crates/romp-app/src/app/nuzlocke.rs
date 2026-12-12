@@ -473,7 +473,7 @@ async fn send_encounter(
     encounter: NuzlockeEncounter,
 ) -> Option<Encounter> {
     let mut body = team_body(&encounter.team);
-    // DS: one opponent's record (PK4/PK5) with both maps. 3DS: the wild opponents as
+    // GBA/DS: one opponent's record (PK3/PK4/PK5) with both maps. 3DS: the wild opponents as
     // {national, niveau} (all of a horde, or the single first one of a SOS battle) with
     // the zone as the map.
     body["combat"] = if let Some(adversaires) = &encounter.adversaires {

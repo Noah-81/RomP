@@ -1618,8 +1618,9 @@ impl Controller {
         };
         match play::launch(options, on_closed, open_controllers) {
             Ok(running) => {
-                // The DS and 3DS cores both get the live Nuzlocke panel.
-                if matches!(core.id, "melondsds" | "azahar") {
+                if matches!(core.id, "melondsds" | "azahar")
+                    || (core.id == "mgba" && detail.platform_slug == "gba")
+                {
                     self.watch_nuzlocke(detail.id, &running);
                 }
                 *self.running.borrow_mut() = Some(running);
