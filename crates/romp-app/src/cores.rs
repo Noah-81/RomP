@@ -20,8 +20,10 @@ const FAKE08_ASSET: &str = "fake08_libretro-windows-x86_64.zip";
 const FAKE08_ASSET: &str = "fake08_libretro-linux-x86_64.zip";
 /// The buildbot's Azahar has no live-memory extension, so RomP publishes Noah's own build
 /// (with romp_read_memory/romp_title_id) for Windows and Linux x86_64. macOS keeps the
-/// buildbot core, without live tracking.
-pub const AZAHAR_RELEASE: &str = "https://github.com/Noah-81/azahar-romp/releases/latest/download";
+/// buildbot core, without live tracking. Pinned to one release so a new core never reaches
+/// installed builds unannounced: each RomP build ships with the core it was tested with.
+pub const AZAHAR_RELEASE: &str =
+    "https://github.com/Noah-81/azahar-romp/releases/download/v2127.1-romp3";
 #[cfg(windows)]
 const AZAHAR_ASSET: &str = "azahar_libretro.dll.zip";
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
