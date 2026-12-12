@@ -338,7 +338,7 @@ impl Client {
             ("order_dir", "asc".to_string()),
             ("with_char_index", "false".to_string()),
             ("with_filter_values", "false".to_string()),
-            // RomM 5.5 leaves each provider's raw metadata out of the list; RomP reads only the merged fields.
+            // RomM 5.5 leaves each provider's raw metadata out of the list; Rompagnons reads only the merged fields.
             ("with_provider_metadata", "false".to_string()),
             ("with_rom_id_index", "false".to_string()),
         ];
@@ -683,7 +683,7 @@ impl Client {
 
     pub fn rom_file_url(&self, rom_id: i64, file: &RomFile) -> Url {
         let mut url = self.content_url(&format!("/api/roms/{rom_id}/content/"), &file.file_name);
-        // RomM 5.4's audit log records why a file was fetched; RomP keeps a copy to play.
+        // RomM 5.4's audit log records why a file was fetched; Rompagnons keeps a copy to play.
         url.query_pairs_mut()
             .append_pair("file_ids", &file.id.to_string())
             .append_pair("purpose", "download");

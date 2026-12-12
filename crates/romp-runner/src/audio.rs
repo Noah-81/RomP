@@ -16,7 +16,7 @@ pub struct AudioOutput {
     _ctx: Context,
 }
 
-/// Opens the device at its own rate, so RomP does any conversion rather than the system: Windows
+/// Opens the device at its own rate, so Rompagnons does any conversion rather than the system: Windows
 /// warbles when handed a rate such as mGBA's 131072 Hz.
 pub fn open(core_rate: u32, buffer_ms: usize) -> anyhow::Result<(AudioOutput, AudioProducer)> {
     let context_name = CString::new("RomP")?;

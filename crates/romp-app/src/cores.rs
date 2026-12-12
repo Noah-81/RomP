@@ -5,7 +5,7 @@ use std::path::PathBuf;
 pub const BUILDBOT: &str = "https://buildbot.libretro.com/nightly";
 pub const ARMSX2_RELEASE: &str = "https://github.com/RompEmu/ARMSX2/releases/latest/download";
 const ARMSX2_ASSET: &str = "armsx2_libretro-macos-arm64.zip";
-/// libretro's buildbot has no macOS build of Vita3K, so RomP builds its own.
+/// libretro's buildbot has no macOS build of Vita3K, so Rompagnons builds its own.
 #[cfg(target_os = "macos")]
 pub const VITA3K_RELEASE: &str =
     "https://github.com/RompEmu/vita3k-libretro/releases/latest/download";
@@ -18,10 +18,10 @@ const FAKE08_ASSET: &str = "fake08_libretro-macos-arm64.zip";
 const FAKE08_ASSET: &str = "fake08_libretro-windows-x86_64.zip";
 #[cfg(not(any(target_os = "macos", windows)))]
 const FAKE08_ASSET: &str = "fake08_libretro-linux-x86_64.zip";
-/// The buildbot's Azahar has no live-memory extension, so RomP publishes Noah's own build
+/// The buildbot's Azahar has no live-memory extension, so Rompagnons publishes Noah's own build
 /// (with romp_read_memory/romp_title_id) for Windows and Linux x86_64. macOS keeps the
 /// buildbot core, without live tracking. Pinned to one release so a new core never reaches
-/// installed builds unannounced: each RomP build ships with the core it was tested with.
+/// installed builds unannounced: each Rompagnons build ships with the core it was tested with.
 pub const AZAHAR_RELEASE: &str =
     "https://github.com/Noah-81/azahar-romp/releases/download/v2127.1-romp3";
 #[cfg(windows)]
@@ -53,8 +53,8 @@ const MEDNAFEN_PSX_HW: CoreInfo = core(
 );
 const SWANSTATION: CoreInfo = core("swanstation", "SwanStation", "swanstation_libretro", true);
 
-/// Cores the libretro buildbot doesn't build (or builds without RomP's extension), published
-/// from RomP's own forks or Noah's: (core, where its releases are, this computer's file).
+/// Cores the libretro buildbot doesn't build (or builds without Rompagnons's extension), published
+/// from Rompagnons's own forks or Noah's: (core, where its releases are, this computer's file).
 #[cfg(target_os = "macos")]
 const RELEASED: &[(&CoreInfo, &str, &str)] = &[
     (&ARMSX2, ARMSX2_RELEASE, ARMSX2_ASSET),
@@ -374,7 +374,7 @@ const NINTENDO: [&str; 14] = [
 
 /// FAKE-08 offers save states, but upstream turned off saving the cart's Lua state, so one
 /// brings back only the screen and memory while the game carries on where it was.
-/// A file the core lists but RomP won't hand it: Vita3K would install a .pkg as a second
+/// A file the core lists but Rompagnons won't hand it: Vita3K would install a .pkg as a second
 /// copy of the game, and it needs a licence RomM has no place for.
 pub fn refuses_file(core_id: &str, rom: &std::path::Path) -> bool {
     core_id == VITA3K.id
@@ -1243,7 +1243,7 @@ mod tests {
         );
     }
 
-    /// This computer's Azahar asset name, where RomP publishes its own build.
+    /// This computer's Azahar asset name, where Rompagnons publishes its own build.
     fn azahar_asset() -> &'static str {
         if cfg!(windows) {
             "azahar_libretro.dll.zip"
@@ -1329,7 +1329,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let cores = Cores::new(dir.path().to_path_buf());
         let http = reqwest::Client::new();
-        // A core installed by an older RomP from the buildbot: a manifest whose version is
+        // A core installed by an older Rompagnons from the buildbot: a manifest whose version is
         // the buildbot's "nightly", not a published checksum.
         let core_dir = dir.path().join(azahar.id);
         std::fs::create_dir_all(&core_dir).unwrap();

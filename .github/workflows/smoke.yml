@@ -110,7 +110,7 @@ jobs:
         run: |
           zypper --non-interactive install --no-recommends --allow-unsigned-rpm curl python3 \
             xvfb-run xauth Mesa-dri util-linux dejavu-fonts libpulse0 ./dist/*.rpm
-      - name: Unpack Romp
+      - name: Unpack Rompagnons
         env:
           PACKAGE: ${{ matrix.package }}
         run: |
@@ -149,7 +149,7 @@ jobs:
             library="cores/${core}_libretro.$LIBRARY"
             if [ ! -f "$library" ]; then
               url="https://buildbot.libretro.com/nightly/$CORES/latest/${core}_libretro.$LIBRARY.zip"
-              # FAKE-08 isn't on the buildbot: Romp downloads it from RompEmu's own fork.
+              # FAKE-08 isn't on the buildbot: Rompagnons downloads it from RompEmu's own fork.
               if [ "$core" = fake08 ]; then
                 case "$CORES" in
                   apple/*) target=macos-arm64 ;;
@@ -165,7 +165,7 @@ jobs:
             args=(--core "$PWD/$library" --rom "$PWD/games/$game" --smoke "$PWD/out/$name")
             if [ "$RUNNER_OS" = macOS ]; then
               # Started the way Finder starts it. The runner has no GPU, and OpenGL without one
-              # draws so slowly that the window holds the game up, so Romp draws on the CPU here.
+              # draws so slowly that the window holds the game up, so Rompagnons draws on the CPU here.
               open -W -n "$ROMP" --env "ROMP_PLATFORM=$console" --env SLINT_BACKEND=winit-software \
                 --stdout "$PWD/out/$name.log" --stderr "$PWD/out/$name.err" --args "${args[@]}" || true
             else

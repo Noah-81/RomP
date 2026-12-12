@@ -958,7 +958,7 @@ impl Controller {
             }
             return;
         }
-        // RomP's own games would otherwise count as RomM's: nothing to delete them with, and
+        // Rompagnons's own games would otherwise count as RomM's: nothing to delete them with, and
         // forgotten when the folder is cleared.
         let data = paths::data_dir();
         let own = folder.is_some_and(|f| data.starts_with(f) || f.starts_with(&data));

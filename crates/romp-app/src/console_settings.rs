@@ -19,7 +19,7 @@ pub const EMULATOR_DETAIL: &str = gettext_noop!(
 pub const GRAPHICS_KEY_PREFIX: &str = "graphics:";
 pub const GRAPHICS_LABEL: &str = gettext_noop!("Graphics");
 pub const GRAPHICS_DETAIL: &str = gettext_noop!(
-    "Vulkan is usually faster and sharper. RomP switches to OpenGL by itself when Vulkan stops working."
+    "Vulkan is usually faster and sharper. Rompagnons switches to OpenGL by itself when Vulkan stops working."
 );
 pub const GRAPHICS_CHOICES: [&str; 2] = ["Vulkan", "OpenGL"];
 const GRAPHICS_VALUES: [&str; 2] = ["vulkan", "opengl"];

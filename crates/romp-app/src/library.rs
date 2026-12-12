@@ -1,5 +1,5 @@
 //! RomM's own library folder, when this computer can open it: RomM runs here, or its library
-//! is mounted here. Games found in it play from it. RomP only ever reads it.
+//! is mounted here. Games found in it play from it. Rompagnons only ever reads it.
 
 use crate::layout::PlannedFile;
 use crate::romm::types::RomFile;
@@ -40,7 +40,7 @@ pub fn looks_like_romm(root: &Path) -> bool {
     })
 }
 
-/// Whether a game's recorded place is inside the folder, so RomM's and not RomP's to delete.
+/// Whether a game's recorded place is inside the folder, so RomM's and not Rompagnons's to delete.
 pub fn contains(root: &Path, path: &Path) -> bool {
     !root.as_os_str().is_empty() && path.starts_with(root)
 }

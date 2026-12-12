@@ -121,7 +121,7 @@ impl nuzlocke::WatchMemory for DsMemory<'_> {
     }
 }
 
-/// The 3DS game's virtual memory, read through the core's RomP extension. Only used on
+/// The 3DS game's virtual memory, read through the core's Rompagnons extension. Only used on
 /// the emulation thread, between two `retro_run` calls.
 struct CoreMemory<'a, 'b> {
     core: &'a mut lr::Core,
@@ -494,7 +494,7 @@ fn run(args: &Args, frontend: &mut Frontend, link: &Link) -> anyhow::Result<()> 
                     nuzlocke = match core_name {
                         Some("mgba_libretro") => nuzlocke::Watch::new_gba(&rom),
                         Some("melondsds_libretro") => nuzlocke::Watch::new(&rom, layouts),
-                        // The 3DS title id and memory come from the core's RomP extension;
+                        // The 3DS title id and memory come from the core's Rompagnons extension;
                         // a core without those symbols gets no live tracking, not an error.
                         Some("azahar_libretro") if core.has_romp_extension() => {
                             nuzlocke::Watch::new_3ds(layouts)

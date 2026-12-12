@@ -1,5 +1,5 @@
 [advisories]
-# Unmaintained crates are reported for the ones RomP depends on itself. One that comes in through
+# Unmaintained crates are reported for the ones Rompagnons depends on itself. One that comes in through
 # another crate is that crate's to replace. Vulnerabilities are reported wherever they are.
 unmaintained = "workspace"
 

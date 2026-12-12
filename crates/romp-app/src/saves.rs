@@ -215,13 +215,13 @@ pub fn state_base(local_path: Option<&str>, title: &str) -> String {
         .map_or_else(|| title.to_string(), |s| s.to_string_lossy().into_owned())
 }
 
-/// Whether a state on RomM has the name RomP gave states before it named them as RomM's
+/// Whether a state on RomM has the name Rompagnons gave states before it named them as RomM's
 /// other clients do: `<slot>.<core>.<core version>.state`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OldName {
     NotOld,
     Ours(&'static str),
-    /// RomP's, but another file's of the same game.
+    /// Rompagnons's, but another file's of the same game.
     Others,
 }
 
@@ -245,7 +245,7 @@ pub struct GameSaves {
     /// The in-game save, relative to `dir`: save RAM, or a PS2 memory card.
     pub save_file: String,
     pub save_emulator: String,
-    /// For a multi-file game started with a file other than the one RomP picks, that file's
+    /// For a multi-file game started with a file other than the one Rompagnons picks, that file's
     /// name: its saves and states are its own, in their own folder and RomM slot.
     pub variant: Option<String>,
     /// The emulator whose states these are, when it isn't the platform's default: its states
@@ -325,7 +325,7 @@ pub fn in_game_save(core_id: &str, dir: &Path, rom: Option<&Path>) -> (String, S
                 });
             (save, core_id.into())
         }
-        // Azahar keeps each game's saves as folders; RomP syncs them as one zip it packs.
+        // Azahar keeps each game's saves as folders; Rompagnons syncs them as one zip it packs.
         "azahar" => (AZAHAR_SAVE.into(), core_id.into()),
         // Vita3K too, under ux0/user/00/savedata.
         "vita3k" => (VITA_SAVE.into(), core_id.into()),
@@ -531,7 +531,7 @@ pub enum InGameSaveStatus {
     Waiting,
     /// Nothing here yet, but RomM has one, which comes down when the game starts.
     OnServer,
-    /// Nothing here and none of RomP's on RomM, but another emulator's that can be used.
+    /// Nothing here and none of Rompagnons's on RomM, but another emulator's that can be used.
     FromOtherEmulator(OtherSave),
     /// Save sync is off, so the save stays on this computer.
     ThisComputerOnly,
@@ -540,7 +540,7 @@ pub enum InGameSaveStatus {
 /// What RomM holds for a game's in-game save.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ServerSaves {
-    /// A save under RomP's emulator, which RomM offers when the game starts.
+    /// A save under Rompagnons's emulator, which RomM offers when the game starts.
     pub ours: bool,
     /// The newest save under another emulator, where saves carry over between emulators.
     pub other: Option<OtherSave>,
@@ -620,7 +620,7 @@ pub fn server_saves(
     }
 }
 
-/// Another emulator's save in the form RomP's emulator reads, or None when it can't be used.
+/// Another emulator's save in the form Rompagnons's emulator reads, or None when it can't be used.
 pub fn adapt_other_save(platform_slug: &str, bytes: Vec<u8>) -> Option<Vec<u8>> {
     if !SAVES_CARRY_OVER.contains(&platform_slug) || bytes.is_empty() {
         return None;
@@ -641,7 +641,7 @@ pub fn card_game(platform_slug: &str, save_file: &str) -> bool {
         "psx" => save_file == SRAM_FILE,
         // Play! keeps its cards outside the save folder, so its `game.srm` is not one.
         "ps2" => file.ends_with(".ps2"),
-        // Dolphin's libretro core keeps its cards under its own User folder, which RomP does
+        // Dolphin's libretro core keeps its cards under its own User folder, which Rompagnons does
         // not sync: its `game.srm` is not a card.
         "ngc" | "gamecube" => file.ends_with(".raw"),
         _ => false,
@@ -720,7 +720,7 @@ pub fn is_zip(bytes: &[u8]) -> bool {
 
 /// Another emulator's save ready to install for `core`, or None when it isn't one this emulator
 /// can read. Anything short of a single converted file falls back to the save as stored, which
-/// is what RomP took before RomM could convert.
+/// is what Rompagnons took before RomM could convert.
 pub async fn other_save_bytes(
     client: &Client,
     device_id: &str,
@@ -738,7 +738,7 @@ pub async fn other_save_bytes(
             .download_save_for_core(save_id, device_id, core)
             .await
         {
-            // Several files come zipped, and RomP installs exactly one: the `.srm` its
+            // Several files come zipped, and Rompagnons installs exactly one: the `.srm` its
             // emulators read. A reply RomM names no file for is the save as stored.
             Ok((bytes, Some(save_path)))
                 if !bytes.is_empty()
@@ -766,7 +766,7 @@ pub fn remember_outcome(
     }
 }
 
-/// The server's saves RomP would sync: RomM offers a device only those under its emulator.
+/// The server's saves Rompagnons would sync: RomM offers a device only those under its emulator.
 pub fn for_emulator(
     server: Vec<crate::romm::types::RemoteSave>,
     emulator: &str,
@@ -915,7 +915,7 @@ pub enum SramAction {
     Ask,
 }
 
-/// Decides from the save here, RomP's newest on RomM and the one last synced, all as content
+/// Decides from the save here, Rompagnons's newest on RomM and the one last synced, all as content
 /// hashes. RomM's save is `Some(None)` when RomM didn't say its hash.
 pub fn sram_action(
     here: Option<&str>,
@@ -933,7 +933,7 @@ pub fn sram_action(
     }
 }
 
-/// Syncs a game's in-game save with RomP's newest on RomM, given the one last synced.
+/// Syncs a game's in-game save with Rompagnons's newest on RomM, given the one last synced.
 pub async fn sync_sram(
     client: &Client,
     device_id: &str,
@@ -2435,13 +2435,13 @@ mod tests {
                    "updated_at": updated, "content_hash": "h", "emulator": "snes9x"})
         }
 
-        /// A save of RomP's on RomM, with this content hash.
+        /// A save of Rompagnons's on RomM, with this content hash.
         fn remote(id: i64, hash: &str, updated: &str) -> serde_json::Value {
             json!({"id": id, "rom_id": 5, "file_name": "Zelda [t].srm", "slot": "autosave",
                    "updated_at": updated, "content_hash": hash, "emulator": "snes9x"})
         }
 
-        /// A newer save from another emulator, which RomP's sync leaves alone.
+        /// A newer save from another emulator, which Rompagnons's sync leaves alone.
         fn other(id: i64, updated: &str) -> serde_json::Value {
             json!({"id": id, "rom_id": 5, "file_name": "Zelda.sav", "slot": "autosave",
                    "updated_at": updated, "content_hash": "other", "emulator": "bsnes"})

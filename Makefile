@@ -245,7 +245,7 @@ release-notes:
 		END { if (!printed) { print "No changelog entry for $(VERSION)" > "/dev/stderr"; exit 1 } }' CHANGELOG.md
 
 RCHEEVOS_DIR := crates/romp-cheevos/rcheevos
-# Only RAIntegration on Windows and external clients use these, and RomP builds neither.
+# Only RAIntegration on Windows and external clients use these, and Rompagnons builds neither.
 RCHEEVOS_UNUSED := src/rc_client_external.c src/rc_client_raintegration.c
 
 # Replaces the bundled rcheevos with a release: the latest, or RCHEEVOS=v12.5.0.

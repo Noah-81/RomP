@@ -1,4 +1,4 @@
-//! Whether a newer RomP is out, and which of its downloads suits this computer.
+//! Whether a newer Rompagnons is out, and which of its downloads suits this computer.
 use crate::external::Asset;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -123,7 +123,7 @@ pub struct State {
 }
 
 impl Release {
-    /// Whether RomP can update itself to this release: it has a file for this computer and
+    /// Whether Rompagnons can update itself to this release: it has a file for this computer and
     /// a checksum of it, GitHub's or a `.sha512` file published beside it. A Hucflix release
     /// also needs its `.sig`, so a stolen GitHub account alone can't push a build.
     pub fn installable(&self) -> bool {
@@ -316,7 +316,7 @@ pub fn current_tag() -> String {
     }
 }
 
-/// Whether Homebrew installed RomP, which then updates it with `brew upgrade`.
+/// Whether Homebrew installed Rompagnons, which then updates it with `brew upgrade`.
 pub fn homebrew() -> bool {
     cfg!(target_os = "macos")
         && ["/opt/homebrew/Caskroom/romp", "/usr/local/Caskroom/romp"]

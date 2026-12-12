@@ -671,7 +671,7 @@ component SidebarItem inherits Rectangle {
     in property <bool> selected;
     in property <image> icon;
     in property <bool> has-icon;
-    // RomP's own icons are white and take the text colour; consoles' icons keep theirs.
+    // Rompagnons's own icons are white and take the text colour; consoles' icons keep theirs.
     in property <bool> tint;
     in property <string> glyph;
     callback clicked();
@@ -2552,7 +2552,7 @@ component SettingsPage inherits FocusScope {
                         Row {
                             alignment: start;
                             LinkButton {
-                                text: @tr("Help translate RomP on Crowdin");
+                                text: @tr("Help translate Rompagnons on Crowdin");
                                 clicked => { root.open-link(Brand.translate-website); }
                             }
                         }
@@ -3325,7 +3325,7 @@ component AboutDialog inherits Rectangle {
                 }
                 Rectangle { height: 8px; }
                 Text {
-                    text: @tr("Rompagnons is based on RomP (https://github.com/RompEmu/RomP), under the GPL-3.0 license.");
+                    text: @tr("Rompagnons is based on RomP by Beshr Kayali Reinholdsson (https://github.com/RompEmu/RomP), under the GPL-3.0 license.");
                     font-size: Theme.font-small;
                     color: Theme.text-secondary;
                     horizontal-alignment: center;

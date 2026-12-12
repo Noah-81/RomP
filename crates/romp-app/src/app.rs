@@ -130,7 +130,7 @@ struct Controller {
     playing: RefCell<Option<crate::store::GameDetail>>,
     syncing_game: Cell<Option<i64>>,
     syncs: RefCell<save_sync::Syncs>,
-    /// Quit was asked for while saves were syncing: RomP quits once they're done.
+    /// Quit was asked for while saves were syncing: Rompagnons quits once they're done.
     quitting: Cell<bool>,
     save_retry: Timer,
     /// The game to play again without Vulkan once it has closed, and the emulator when OpenGL
@@ -221,7 +221,7 @@ fn open_store() -> rusqlite::Result<Store> {
     Ok(store)
 }
 
-/// Runs RomP until it quits, returning the updated RomP to start when it quit to update.
+/// Runs Rompagnons until it quits, returning the updated Rompagnons to start when it quit to update.
 pub fn run() -> anyhow::Result<Option<std::path::PathBuf>> {
     crate::vulkan::start_probe();
     let sign_ins = SignIns::new(WithFileFallback::new(

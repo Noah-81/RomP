@@ -13,7 +13,7 @@ use tr::tr;
 /// How long the card says a game is ready before it goes.
 const READY_FOR: Duration = Duration::from_secs(10);
 
-/// RomP takes games sent from RomM only when all of these hold.
+/// Rompagnons takes games sent from RomM only when all of these hold.
 #[derive(Debug, Clone, Copy)]
 struct InstallGate {
     signed_in: bool,

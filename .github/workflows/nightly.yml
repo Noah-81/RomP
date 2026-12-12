@@ -48,4 +48,4 @@ jobs:
             --prerelease \
             --target "$GITHUB_SHA" \
             --title "Nightly" \
-            --notes "Latest build of main, from ${GITHUB_SHA::7}. Not signed or notarized: the first time, on macOS right-click Romp and choose Open, and on Windows choose More info, then Run anyway."
+            --notes "Latest build of main, from ${GITHUB_SHA::7}. Not signed or notarized: the first time, on macOS right-click Rompagnons and choose Open, and on Windows choose More info, then Run anyway. Based on RomP by Beshr Kayali Reinholdsson, GPL-3.0: https://github.com/RompEmu/RomP."

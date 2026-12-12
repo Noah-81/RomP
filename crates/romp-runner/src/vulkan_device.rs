@@ -1,5 +1,5 @@
-//! A core creates its own Vulkan device, through the function lookup RomP hands it. Standing in
-//! that lookup lets RomP put right what the core asks the driver for.
+//! A core creates its own Vulkan device, through the function lookup Rompagnons hands it. Standing in
+//! that lookup lets Rompagnons put right what the core asks the driver for.
 
 use ash::vk::{self, Handle as _};
 use parking_lot::Mutex;
@@ -40,7 +40,7 @@ pub fn stand_in(entry: &ash::Entry, instance: &ash::Instance) {
     REPORTS_FAULTS.store(0, Ordering::Relaxed);
 }
 
-/// The lookup cores get: the loader's own, except that devices are created through RomP.
+/// The lookup cores get: the loader's own, except that devices are created through Rompagnons.
 ///
 /// # Safety
 /// As `vkGetInstanceProcAddr`: `name` is null or a C string.
@@ -182,7 +182,7 @@ unsafe extern "system" fn create_device(
     as_asked()
 }
 
-/// A core's request with RomP's additions, which it points at and so have to outlive it.
+/// A core's request with Rompagnons's additions, which it points at and so have to outlive it.
 struct Corrected<'a> {
     info: vk::DeviceCreateInfo<'a>,
     _names: Vec<*const c_char>,

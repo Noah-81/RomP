@@ -53,7 +53,7 @@ pub fn game_ended(title: &str, code: Option<i32>) -> String {
 }
 
 /// The newest game's part of a log, from its start line to its end line, or to the end of the
-/// log when the game was still running or RomP stopped with it.
+/// log when the game was still running or Rompagnons stopped with it.
 pub fn last_game(log: &str) -> Option<String> {
     let lines: Vec<&str> = log.lines().collect();
     let start = lines.iter().rposition(|l| l.contains(STARTED))?;
