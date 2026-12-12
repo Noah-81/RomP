@@ -11,20 +11,22 @@ import "fonts/IBMPlexSansArabic-Bold.ttf";
 
 export global Theme {
     // Slint's own widgets follow the system, or the scheme chosen in Settings; their palette's
-    // background tells which one is showing, so RomP's colours match them.
+    // background tells which one is showing, so Rompagnons' colours match them.
     out property <bool> dark: Palette.background == #1c1c1c;
 
-    out property <color> background: root.dark ? #15171c : #f4f5f7;
-    out property <color> sidebar: root.dark ? #111317 : #eceef1;
-    out property <color> surface: root.dark ? #1c1f26 : #ffffff;
-    out property <color> surface-raised: root.dark ? #23272f : #ffffff;
-    out property <color> surface-muted: root.dark ? #2a2e36 : #e9ecf0;
-    out property <color> surface-selected: root.dark ? #3a3f4b : #dbe0e7;
+    // The dark theme takes its colours from the logo: night blue surfaces, turquoise accent,
+    // pink secondary. Light surfaces stay neutral so the accents keep their contrast.
+    out property <color> background: root.dark ? #0d1225 : #f4f5f7;
+    out property <color> sidebar: root.dark ? #090e1c : #eceef1;
+    out property <color> surface: root.dark ? #131b30 : #ffffff;
+    out property <color> surface-raised: root.dark ? #1a2440 : #ffffff;
+    out property <color> surface-muted: root.dark ? #243154 : #e9ecf0;
+    out property <color> surface-selected: root.dark ? #2d3a5c : #dbe0e7;
     out property <color> hover: root.dark ? #ffffff0d : #0000000d;
     out property <color> pressed: root.dark ? #ffffff1f : #0000001f;
-    out property <color> border: root.dark ? #2a2f38 : #d5dae1;
+    out property <color> border: root.dark ? #253154 : #d5dae1;
     out property <color> border-subtle: root.dark ? #ffffff1a : #0000001a;
-    out property <color> divider: root.dark ? #20242b : #e3e6ea;
+    out property <color> divider: root.dark ? #1b2540 : #e3e6ea;
     out property <color> scrim: root.dark ? #000000a8 : #00000080;
     out property <color> scrim-strong: root.dark ? #000000c8 : #000000c8;
     out property <color> shadow: root.dark ? #00000090 : #00000038;
@@ -32,22 +34,29 @@ export global Theme {
     out property <color> text-strong: root.dark ? #ffffff : #0b0d10;
     out property <color> text: root.dark ? #e6e8eb : #1c2026;
     out property <color> text-secondary: root.dark ? #c2c7cf : #3a414b;
-    out property <color> text-muted: root.dark ? #8a8f98 : #5c636d;
-    out property <color> text-subtle: root.dark ? #6b7280 : #767d87;
+    out property <color> text-muted: root.dark ? #99a0ac : #5c636d;
+    out property <color> text-subtle: root.dark ? #7b8290 : #767d87;
 
-    out property <brush> accent: Palette.accent-background;
-    out property <brush> accent-hover: Palette.accent-background.brighter(0.15);
-    out property <brush> accent-pressed: Palette.accent-background.darker(0.15);
-    out property <brush> accent-foreground: Palette.accent-foreground;
-    out property <brush> accent-soft: Palette.accent-background.with-alpha(0.16);
-    out property <brush> accent-soft-strong: Palette.accent-background.with-alpha(0.28);
-    out property <brush> accent-text: root.dark ? Palette.accent-background.brighter(0.5) : Palette.accent-background.darker(0.2);
+    // Turquoise from the logo for main actions; the fixed colour (not the system accent) keeps
+    // the brand in every OS theme. Dark text on turquoise keeps the button labels above AA.
+    out property <brush> accent: root.dark ? #34d3bf : #0b7a70;
+    out property <brush> accent-hover: root.accent.brighter(0.12);
+    out property <brush> accent-pressed: root.accent.darker(0.12);
+    out property <brush> accent-foreground: root.dark ? #052e28 : #ffffff;
+    out property <brush> accent-soft: root.accent.with-alpha(0.16);
+    out property <brush> accent-soft-strong: root.accent.with-alpha(0.28);
+    out property <brush> accent-text: root.dark ? #6fe8d8 : #0b7a70;
+
+    // Pink from the logo for the social, Soul Link and achievements.
+    out property <color> accent-secondary: root.dark ? #f88081 : #c2255c;
+    out property <color> accent-secondary-soft: root.dark ? #f88081.with-alpha(0.16) : #c2255c.with-alpha(0.14);
+    out property <color> accent-secondary-text: root.dark ? #f88081 : #c2255c;
 
     out property <color> success: root.dark ? #3fbf6b : #1d8a4b;
     out property <color> warning: root.dark ? #f0a33c : #a96300;
     out property <color> warning-surface: root.dark ? #3b2f1e : #fbecd5;
     out property <color> danger: root.dark ? #e5484d : #cf2f35;
-    out property <color> favorite: root.dark ? #ff5c7a : #d92c52;
+    out property <color> favorite: root.accent-secondary;
 
     out property <length> font-caption: 11px;
     out property <length> font-small: 12px;
