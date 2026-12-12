@@ -2,7 +2,7 @@
 //! folder or an AppImage someone downloaded.
 
 use crate::updates::{Platform, Release};
-use sha2::{Digest, Sha256};
+use sha2::{Digest, Sha256, Sha512};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -82,8 +82,45 @@ pub fn staging(install: &Install) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
+/// The checksum a downloaded file must match: GitHub's SHA-256 of it, or the SHA-512 a
+/// Hucflix release publishes in a `.sha512` file beside the download.
+enum Checksum {
+    Sha256(String),
+    Sha512(String),
+}
+
+/// The checksum expected for the release's file, read from GitHub's record or from the
+/// release's own `.sha512` file.
+async fn expected_checksum(http: &reqwest::Client, release: &Release) -> Result<Checksum, String> {
+    if let Some(hex) = release
+        .digest
+        .as_deref()
+        .and_then(|d| d.strip_prefix("sha256:"))
+    {
+        return Ok(Checksum::Sha256(hex.to_string()));
+    }
+    if let Some(url) = &release.sha512_url {
+        let text = http
+            .get(url)
+            .send()
+            .await
+            .and_then(reqwest::Response::error_for_status)
+            .map_err(|e| tr::tr!("Could not download the update ({e})", e))?
+            .text()
+            .await
+            .map_err(|e| tr::tr!("Could not download the update ({e})", e))?;
+        // A `.sha512` file is `<hex>  <file name>`; take the 128-character hex word.
+        let hex = text
+            .split_whitespace()
+            .find(|word| word.len() == 128 && word.bytes().all(|b| b.is_ascii_hexdigit()))
+            .ok_or_else(|| tr::tr!("The download did not match its checksum"))?;
+        return Ok(Checksum::Sha512(hex.to_string()));
+    }
+    Err(tr::tr!("GitHub has no checksum for this download"))
+}
+
 /// Downloads the release's file for this computer into `staging`, telling `progress` how much
-/// has come (0 to 1), and keeps it only when it matches the checksum GitHub recorded for it.
+/// has come (0 to 1), and keeps it only when it matches the release's checksum.
 pub async fn download(
     http: &reqwest::Client,
     release: &Release,
@@ -93,21 +130,19 @@ pub async fn download(
     let (Some(url), Some(file)) = (&release.download, &release.file) else {
         return Err(tr::tr!("This version has no download for this computer"));
     };
-    let Some(expected) = release
-        .digest
-        .as_deref()
-        .and_then(|d| d.strip_prefix("sha256:"))
-    else {
-        return Err(tr::tr!("GitHub has no checksum for this download"));
-    };
+    let expected = expected_checksum(http, release).await?;
     let path = staging.join(file);
-    let result = fetch(http, url, &path, progress).await.and_then(|hex| {
-        if hex.eq_ignore_ascii_case(expected) {
-            Ok(())
-        } else {
-            Err(tr::tr!("The download did not match its checksum"))
-        }
-    });
+    let result =
+        fetch(http, url, &path, progress, &expected)
+            .await
+            .and_then(|hex| match &expected {
+                Checksum::Sha256(want) | Checksum::Sha512(want)
+                    if hex.eq_ignore_ascii_case(want) =>
+                {
+                    Ok(())
+                }
+                _ => Err(tr::tr!("The download did not match its checksum")),
+            });
     match result {
         Ok(()) => Ok(path),
         Err(e) => {
@@ -278,12 +313,13 @@ pub fn start(program: &Path) -> std::io::Result<()> {
     command.spawn().map(drop)
 }
 
-/// Writes `url` to `path` and returns its SHA-256.
+/// Writes `url` to `path` and returns its hash in the kind `checksum` asks for.
 async fn fetch(
     http: &reqwest::Client,
     url: &str,
     path: &Path,
     progress: impl Fn(f32),
+    checksum: &Checksum,
 ) -> Result<String, String> {
     let mut response = http
         .get(url)
@@ -293,7 +329,10 @@ async fn fetch(
         .map_err(|e| tr::tr!("Could not download the update ({e})", e))?;
     let total = response.content_length().filter(|&n| n > 0);
     let mut out = std::fs::File::create(path).map_err(|e| e.to_string())?;
-    let mut hasher = Sha256::new();
+    let mut hasher = match checksum {
+        Checksum::Sha256(_) => Hasher::Sha256(Sha256::new()),
+        Checksum::Sha512(_) => Hasher::Sha512(Sha512::new()),
+    };
     let mut received = 0u64;
     while let Some(chunk) = response
         .chunk()
@@ -308,11 +347,29 @@ async fn fetch(
         }
     }
     out.sync_all().map_err(|e| e.to_string())?;
-    Ok(hasher
-        .finalize()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect())
+    Ok(hasher.hex())
+}
+
+enum Hasher {
+    Sha256(Sha256),
+    Sha512(Sha512),
+}
+
+impl Hasher {
+    fn update(&mut self, chunk: &[u8]) {
+        match self {
+            Self::Sha256(h) => h.update(chunk),
+            Self::Sha512(h) => h.update(chunk),
+        }
+    }
+
+    fn hex(self) -> String {
+        let digest = match self {
+            Self::Sha256(h) => h.finalize().to_vec(),
+            Self::Sha512(h) => h.finalize().to_vec(),
+        };
+        digest.iter().map(|b| format!("{b:02x}")).collect()
+    }
 }
 
 #[cfg(test)]
@@ -438,11 +495,96 @@ mod tests {
             download: Some(format!("{}/RomP.zip", server.uri())),
             file: Some("RomP.zip".into()),
             digest,
+            sha512_url: None,
         }
     }
 
     fn sha(bytes: &[u8]) -> Option<String> {
         Some(format!("sha256:{}", crate::cores::sha256_hex(bytes)))
+    }
+
+    fn sha512_hex(bytes: &[u8]) -> String {
+        use sha2::Digest;
+        let mut hasher = sha2::Sha512::new();
+        hasher.update(bytes);
+        hasher
+            .finalize()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    }
+
+    /// Serves the download at /RomP.zip and its `.sha512` file at /RomP.zip.sha512.
+    async fn serve_hucflix(body: &'static [u8], checksum: String) -> wiremock::MockServer {
+        let server = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::path("/RomP.zip"))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_bytes(body))
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(wiremock::matchers::path("/RomP.zip.sha512"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200)
+                    .set_body_string(format!("{checksum}  RomP-nightly-windows-x86_64.zip\n")),
+            )
+            .mount(&server)
+            .await;
+        server
+    }
+
+    fn hucflix_offered(server: &wiremock::MockServer) -> Release {
+        Release {
+            version: "hucflix-test-9".into(),
+            page: "https://example.com".into(),
+            download: Some(format!("{}/RomP.zip", server.uri())),
+            file: Some("RomP-nightly-windows-x86_64.zip".into()),
+            digest: None,
+            sha512_url: Some(format!("{}/RomP.zip.sha512", server.uri())),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_hucflix_download_that_matches_its_sha512_file_is_kept() {
+        let server = serve_hucflix(b"new romp", sha512_hex(b"new romp")).await;
+        let staging = tempfile::tempdir().unwrap();
+        let file = download(
+            &reqwest::Client::new(),
+            &hucflix_offered(&server),
+            staging.path(),
+            |_| {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"new romp");
+    }
+
+    #[tokio::test]
+    async fn a_hucflix_download_with_a_wrong_sha512_is_refused() {
+        let server = serve_hucflix(b"tampered", sha512_hex(b"new romp")).await;
+        let staging = tempfile::tempdir().unwrap();
+        let result = download(
+            &reqwest::Client::new(),
+            &hucflix_offered(&server),
+            staging.path(),
+            |_| {},
+        )
+        .await;
+        assert!(result.is_err());
+        assert_eq!(left_in(staging.path()), 0);
+    }
+
+    #[tokio::test]
+    async fn a_hucflix_download_without_a_readable_sha512_file_is_refused() {
+        let server = serve_hucflix(b"new romp", "not a checksum".into()).await;
+        let staging = tempfile::tempdir().unwrap();
+        let result = download(
+            &reqwest::Client::new(),
+            &hucflix_offered(&server),
+            staging.path(),
+            |_| {},
+        )
+        .await;
+        assert!(result.is_err());
+        assert_eq!(left_in(staging.path()), 0);
     }
 
     fn left_in(dir: &Path) -> usize {

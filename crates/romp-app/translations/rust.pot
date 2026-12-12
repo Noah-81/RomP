@@ -1741,5 +1741,17 @@ msgid "The Xbox hard disk download did not match its checksum"
 msgstr ""
 
 #: crates/romp-app/src/app/nuzlocke.rs
+msgid "Live · {time}"
+msgstr ""
+
+#: crates/romp-app/src/app/nuzlocke.rs
+msgid "From the last save"
+msgstr ""
+
+#: crates/romp-app/src/app/nuzlocke.rs
+msgid "Tracking interrupted since {time}"
+msgstr ""
+
+#: crates/romp-app/src/app/nuzlocke.rs
 msgid "horde"
 msgstr ""

@@ -18,6 +18,9 @@ use tr::tr;
 const NOTICE_FOR: Duration = Duration::from_secs(5);
 /// How often the Soul Link route is polled while a DS game runs.
 const SOUL_LINK_EVERY: Duration = Duration::from_secs(10);
+/// A panel answer from the Atelier is fresh for this many seconds; past it, the tracking
+/// is interrupted.
+const FRESH_FOR: i64 = 15;
 
 const SPRITES_URL: &str =
     "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/versions";
@@ -129,6 +132,68 @@ impl SoulLinkTracker {
             .cloned()
             .collect()
     }
+}
+
+/// The panel's tracking state, from the last answer the Atelier gave and when.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TrackState {
+    /// A live answer read from the RAM, received at this time.
+    Direct(i64),
+    /// The panel was built from the save file.
+    FromSave,
+    /// No valid answer since this time, while a game is tracked.
+    Interrupted(i64),
+}
+
+/// Which state the panel is in. `last_ok` is when the Atelier last answered validly,
+/// `failing` that the last send failed, `started_at` when the tracked game began.
+fn track_state(
+    now: i64,
+    started_at: i64,
+    direct: bool,
+    last_ok: Option<i64>,
+    failing: bool,
+    running: bool,
+) -> Option<TrackState> {
+    if !running {
+        return None;
+    }
+    match last_ok {
+        Some(at) if !failing && now - at < FRESH_FOR => Some(if direct {
+            TrackState::Direct(at)
+        } else {
+            TrackState::FromSave
+        }),
+        Some(at) => Some(TrackState::Interrupted(at)),
+        // No answer yet: interrupted once the first FRESH_FOR seconds pass without one.
+        None if failing || now - started_at >= FRESH_FOR => {
+            Some(TrackState::Interrupted(started_at))
+        }
+        None => None,
+    }
+}
+
+/// Local HH:MM of a moment, from the computer's clock offset at that time.
+fn clock(at_secs: i64) -> String {
+    let tod = (at_secs + crate::sync::local_offset(at_secs)).rem_euclid(86_400);
+    format!("{:02}:{:02}", tod / 3_600, tod % 3_600 / 60)
+}
+
+/// The panel's status line for a state, with the hour of the moment it names.
+fn track_text(state: TrackState) -> String {
+    match state {
+        TrackState::Direct(at) => tr!("Live · {time}", time = clock(at)),
+        TrackState::FromSave => tr!("From the last save"),
+        TrackState::Interrupted(since) => {
+            tr!("Tracking interrupted since {time}", time = clock(since))
+        }
+    }
+}
+
+fn now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
 }
 
 #[derive(Default)]
@@ -342,19 +407,57 @@ impl Controller {
             };
             let mut sprites = SpriteCache::default();
             let soul = soul;
-            let panel = client.get_json(&from_save, &[]).await.ok().flatten();
-            show_panel(&http, &window, &mut sprites, &soul, panel).await;
+            let started_at = now_secs();
+            let mut last_ok: Option<i64> = None;
+            let mut failing = false;
+            let panel: Option<Panel> = client.get_json(&from_save, &[]).await.ok().flatten();
+            let from_ram = panel.as_ref().is_some_and(|p| p.direct);
+            if panel.is_some() {
+                last_ok = Some(now_secs());
+            } else {
+                failing = true;
+            }
+            show_panel(
+                &http,
+                &window,
+                &mut sprites,
+                &soul,
+                panel,
+                track_state(now_secs(), started_at, from_ram, last_ok, failing, true),
+            )
+            .await;
             while teams.changed().await.is_ok() {
                 let team = teams.borrow_and_update().clone();
-                let panel = match team.as_ref() {
-                    Some(team) => send_team(&client, &direct, team, &teams).await,
-                    None => client.get_json(&from_save, &[]).await.ok().flatten(),
+                let (panel, ok) = match team.as_ref() {
+                    Some(team) => match send_team(&client, &direct, team, &teams).await {
+                        Some(panel) => (Some(panel), true),
+                        None => (None, false),
+                    },
+                    None => match client.get_json(&from_save, &[]).await.ok().flatten() {
+                        Some(panel) => (Some(panel), true),
+                        None => (None, false),
+                    },
                 };
+                if ok {
+                    last_ok = Some(now_secs());
+                    failing = false;
+                } else {
+                    failing = true;
+                }
                 // A rejected RAM sample can return the older save in the middle of a battle.
                 if team.is_some() && panel.as_ref().is_some_and(|panel| !panel.direct) {
                     continue;
                 }
-                show_panel(&http, &window, &mut sprites, &soul, panel).await;
+                let from_ram = panel.as_ref().is_some_and(|p| p.direct);
+                show_panel(
+                    &http,
+                    &window,
+                    &mut sprites,
+                    &soul,
+                    panel,
+                    track_state(now_secs(), started_at, from_ram, last_ok, failing, true),
+                )
+                .await;
             }
         });
     }
@@ -440,9 +543,20 @@ async fn show_panel(
     sprites: &mut SpriteCache,
     soul: &watch::Receiver<SoulLinkShared>,
     panel: Option<Panel>,
+    track: Option<TrackState>,
 ) {
     let soul = soul.borrow().clone();
-    let live = panel.as_ref().is_some_and(|p| p.direct);
+    let (status, status_kind) = match track {
+        Some(state) => {
+            let kind = match state {
+                TrackState::Direct(_) => 1,
+                TrackState::FromSave => 2,
+                TrackState::Interrupted(_) => 3,
+            };
+            (track_text(state), kind)
+        }
+        None => (String::new(), 0),
+    };
     let unverified = panel.as_ref().is_some_and(|p| p.verifie == Some(false));
     let demarre = panel.as_ref().is_some_and(|p| p.demarre) || soul.demarre;
     let team = if let Some(mut panel) = panel {
@@ -483,7 +597,8 @@ async fn show_panel(
                 .collect();
             window.set_nuzlocke_team(ModelRc::from(Rc::new(VecModel::from(members))));
         }
-        window.set_nuzlocke_live(live);
+        window.set_nuzlocke_status(status.into());
+        window.set_nuzlocke_status_kind(status_kind);
         window.set_nuzlocke_unverified(unverified);
         window.set_nuzlocke_demarre(demarre);
     });
@@ -550,5 +665,67 @@ mod tests {
         let mut tracker = SoulLinkTracker::default();
         tracker.update(&[entry(1, "Lucas")]);
         assert_eq!(tracker.update(&[entry(1, "Lea")]), vec![entry(1, "Lea")]);
+    }
+
+    #[test]
+    fn a_fresh_live_answer_is_direct() {
+        assert_eq!(
+            track_state(1_000, 900, true, Some(990), false, true),
+            Some(TrackState::Direct(990))
+        );
+        // Exactly FRESH_FOR seconds old is no longer fresh.
+        assert_eq!(
+            track_state(1_000, 900, true, Some(1_000 - FRESH_FOR), false, true),
+            Some(TrackState::Interrupted(1_000 - FRESH_FOR))
+        );
+    }
+
+    #[test]
+    fn a_fresh_answer_from_the_save_is_the_last_save() {
+        assert_eq!(
+            track_state(1_000, 900, false, Some(995), false, true),
+            Some(TrackState::FromSave)
+        );
+    }
+
+    #[test]
+    fn a_stale_or_failed_answer_interrupts_the_tracking_since_the_last_one() {
+        assert_eq!(
+            track_state(1_000, 900, true, Some(980), false, true),
+            Some(TrackState::Interrupted(980))
+        );
+        // A send that just failed interrupts right away, since the last valid answer.
+        assert_eq!(
+            track_state(1_000, 900, true, Some(999), true, true),
+            Some(TrackState::Interrupted(999))
+        );
+    }
+
+    #[test]
+    fn without_any_answer_yet_it_interrupts_only_after_fifteen_seconds() {
+        assert_eq!(track_state(1_000, 990, false, None, false, true), None);
+        assert_eq!(
+            track_state(1_000, 985, false, None, false, true),
+            Some(TrackState::Interrupted(985))
+        );
+        assert_eq!(
+            track_state(1_000, 990, false, None, true, true),
+            Some(TrackState::Interrupted(990))
+        );
+    }
+
+    #[test]
+    fn no_game_tracked_means_no_state() {
+        assert_eq!(track_state(1_000, 900, true, Some(999), false, false), None);
+        assert_eq!(track_state(1_000, 900, true, None, true, false), None);
+    }
+
+    #[test]
+    fn the_clock_reads_hh_mm() {
+        let text = clock(0);
+        let tod = crate::sync::local_offset(0).rem_euclid(86_400);
+        assert_eq!(text, format!("{:02}:{:02}", tod / 3_600, tod % 3_600 / 60));
+        assert_eq!(text.len(), 5);
+        assert_eq!(&text[2..3], ":");
     }
 }

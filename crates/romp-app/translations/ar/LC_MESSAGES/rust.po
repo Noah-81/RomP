@@ -1650,5 +1650,17 @@ msgid "{partner} of {player} died: {pokemon} must be removed"
 msgstr "{partner} الخاص بـ {player} قد مات: يجب إزالة {pokemon}"
 
 #: crates/romp-app/src/app/nuzlocke.rs
+msgid "Live · {time}"
+msgstr "مباشر · {time}"
+
+#: crates/romp-app/src/app/nuzlocke.rs
+msgid "From the last save"
+msgstr "آخر حفظ"
+
+#: crates/romp-app/src/app/nuzlocke.rs
+msgid "Tracking interrupted since {time}"
+msgstr "توقف التتبع منذ {time}"
+
+#: crates/romp-app/src/app/nuzlocke.rs
 msgid "horde"
 msgstr "هورد"

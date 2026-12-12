@@ -31,7 +31,20 @@ impl Controller {
         let http = self.shared.http.clone();
         let store = self.shared.store.clone();
         self.shared.rt.spawn(async move {
-            match updates::latest(&http, updates::RELEASES, Platform::current()).await {
+            // A Hucflix build only ever updates from Noah's fork, never from upstream RomP.
+            let found = match updates::hucflix_build() {
+                Some(build) => {
+                    updates::latest_hucflix(
+                        &http,
+                        updates::HUCFLIX_RELEASES,
+                        build,
+                        Platform::current(),
+                    )
+                    .await
+                }
+                None => updates::latest(&http, updates::RELEASES, Platform::current()).await,
+            };
+            match found {
                 Ok(latest) => {
                     tracing::info!(version = latest.version, "newest RomP release");
                     let state = State {
@@ -50,15 +63,10 @@ impl Controller {
     pub(super) fn show_update(&self) {
         let Some(ui) = self.ui() else { return };
         let state = self.update_state();
-        let current = updates::current_version();
+        let current = updates::current_tag();
         let on = self.prefs.get().check_updates;
         let available = state.available(&current).filter(|_| on);
-        ui.set_update_version(
-            available
-                .map(|r| r.version.clone())
-                .unwrap_or_default()
-                .into(),
-        );
+        ui.set_update_version(available.map(|r| r.display()).unwrap_or_default().into());
         ui.set_update_homebrew(updates::homebrew());
         ui.set_update_in_place(
             self.update_install.is_some() && available.is_some_and(updates::Release::installable),
@@ -79,7 +87,7 @@ impl Controller {
         let (Some(install), Some(release)) = (
             self.update_install.clone(),
             self.update_state()
-                .available(&updates::current_version())
+                .available(&updates::current_tag())
                 .filter(|r| r.installable())
                 .cloned(),
         ) else {
@@ -138,7 +146,7 @@ impl Controller {
 
     pub(super) fn download_update(&self) {
         let state = self.update_state();
-        let Some(offer) = state.available(&updates::current_version()) else {
+        let Some(offer) = state.available(&updates::current_tag()) else {
             return;
         };
         let url = offer.download.as_deref().unwrap_or(&offer.page);
@@ -149,7 +157,7 @@ impl Controller {
 
     pub(super) fn open_update_notes(&self) {
         let state = self.update_state();
-        if let Some(offer) = state.available(&updates::current_version()) {
+        if let Some(offer) = state.available(&updates::current_tag()) {
             if let Err(e) = open::that_detached(&offer.page) {
                 tracing::warn!("opening {}: {e}", offer.page);
             }

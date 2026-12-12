@@ -12,6 +12,11 @@ on:
         required: true
         type: string
         default: nightly
+      # Set by a Hucflix build (e.g. 9): the app then only updates from Noah-81/RomP pre-releases.
+      hucflix_build:
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -61,6 +66,8 @@ jobs:
       - run: make dist VERSION="$VERSION"
         env:
           VERSION: ${{ inputs.version }}
+          # Empty on an upstream build, which option_env! then reads as no Hucflix number.
+          HUCFLIX_BUILD: ${{ inputs.hucflix_build }}
           APPIMAGE_EXTRACT_AND_RUN: 1
       - name: Check the glibc the Linux build needs
         if: runner.os == 'Linux'

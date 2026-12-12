@@ -128,7 +128,10 @@ component NuzlockeCard inherits Rectangle {
 /// the part of the game frame the core leaves free.
 component NuzlockePanel inherits Rectangle {
     in property <[NuzlockeMember]> team;
-    in property <bool> live;
+    /// The tracking state line, empty when there is nothing to say; `status-kind` is
+    /// 1 live, 2 from the save, 3 interrupted, for its color.
+    in property <string> status;
+    in property <int> status-kind;
     in property <bool> unverified;
     in property <NuzlockeEncounterRow> encounter;
     in property <bool> demarre;
@@ -137,15 +140,15 @@ component NuzlockePanel inherits Rectangle {
     property <bool> can-start: !root.demarre && root.team.length > 0;
     property <length> start-height: root.can-start ? 30px : 0px;
     property <int> team-rows: max(1, ceil(root.team.length / 2));
-    if root.live: Text {
+    if root.status != "": Text {
         y: 0px;
         width: parent.width;
         height: 22px;
         horizontal-alignment: center;
         vertical-alignment: center;
-        color: #a4d5a8;
+        color: root.status-kind == 3 ? #e0a080 : root.status-kind == 1 ? #a4d5a8 : #8a8a8a;
         font-size: 12px;
-        text: @tr("Live");
+        text: root.status;
     }
     if root.unverified: Text {
         y: parent.height - 16px;
@@ -743,7 +746,8 @@ export component GameWindow inherits Window {
     callback quit();
     in property <image> frame;
     in property <[NuzlockeMember]> nuzlocke-team;
-    in property <bool> nuzlocke-live;
+    in property <string> nuzlocke-status;
+    in property <int> nuzlocke-status-kind;
     in property <bool> nuzlocke-unverified;
     in property <NuzlockeEncounterRow> nuzlocke-encounter;
     in property <int> nuzlocke-encounter-revision;
@@ -884,7 +888,8 @@ export component GameWindow inherits Window {
             width: frame.width / 3;
             height: frame.height / 2;
             team: root.nuzlocke-team;
-            live: root.nuzlocke-live;
+            status: root.nuzlocke-status;
+            status-kind: root.nuzlocke-status-kind;
             unverified: root.nuzlocke-unverified;
             encounter: root.nuzlocke-encounter;
             demarre: root.nuzlocke-demarre;
@@ -902,7 +907,8 @@ export component GameWindow inherits Window {
             width: 2 * frame.width / 7;
             height: frame.height / 2;
             team: root.nuzlocke-team;
-            live: root.nuzlocke-live;
+            status: root.nuzlocke-status;
+            status-kind: root.nuzlocke-status-kind;
             unverified: root.nuzlocke-unverified;
             encounter: root.nuzlocke-encounter;
             demarre: root.nuzlocke-demarre;

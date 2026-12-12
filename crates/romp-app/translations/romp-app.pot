@@ -1018,10 +1018,6 @@ msgid "Look"
 msgstr ""
 
 #: crates/romp-app/ui/game.slint
-msgid "Live"
-msgstr ""
-
-#: crates/romp-app/ui/game.slint
 msgid "Hardcore mode: you can save, but not load."
 msgstr ""
 

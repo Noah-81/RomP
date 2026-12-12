@@ -4,8 +4,16 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 pub const RELEASES: &str = "https://api.github.com/repos/RompEmu/RomP/releases/latest";
+/// Hucflix pre-releases live on Noah's fork. The list endpoint, since `latest` skips pre-releases.
+pub const HUCFLIX_RELEASES: &str = "https://api.github.com/repos/Noah-81/RomP/releases";
 pub const STATE_KEY: &str = "updates";
 const CHECK_EVERY: i64 = 24 * 60 * 60;
+
+/// This build's Hucflix number, fixed at compile time by `HUCFLIX_BUILD`. `None` on an upstream
+/// build, which then only ever updates from RompEmu/RomP.
+pub fn hucflix_build() -> Option<u64> {
+    option_env!("HUCFLIX_BUILD").and_then(|v| v.parse().ok())
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Platform {
@@ -52,6 +60,15 @@ impl Platform {
             Self::Linux => format!("RomP-{version}-linux-x86_64.tar.gz"),
         }
     }
+
+    /// The Hucflix pre-release asset for this platform. Only Windows and AppImage are published.
+    fn hucflix_asset(self) -> Option<&'static str> {
+        match self {
+            Self::Windows => Some("RomP-nightly-windows-x86_64.zip"),
+            Self::AppImage => Some("RomP-nightly-x86_64.AppImage"),
+            _ => None,
+        }
+    }
 }
 
 /// The AppImage this program runs from. `APPIMAGE` alone isn't enough: programs started
@@ -81,6 +98,9 @@ pub struct Release {
     /// `sha256:<hex>`, as GitHub recorded it for `file`.
     #[serde(default)]
     pub digest: Option<String>,
+    /// The `.sha512` file published beside a Hucflix download, holding its SHA-512.
+    #[serde(default)]
+    pub sha512_url: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -93,14 +113,22 @@ pub struct State {
 
 impl Release {
     /// Whether RomP can update itself to this release: it has a file for this computer and
-    /// GitHub's checksum of it.
+    /// a checksum of it, GitHub's or a `.sha512` file published beside it.
     pub fn installable(&self) -> bool {
         self.download.is_some()
             && self.file.is_some()
-            && self
+            && (self
                 .digest
                 .as_deref()
                 .is_some_and(|d| d.starts_with("sha256:"))
+                || self.sha512_url.is_some())
+    }
+
+    /// How to name this release to the person: `Hucflix 12` for a Hucflix pre-release.
+    pub fn display(&self) -> String {
+        hucflix_tag(&self.version)
+            .map(|n| format!("Hucflix {n}"))
+            .unwrap_or_else(|| self.version.clone())
     }
 }
 
@@ -140,8 +168,21 @@ fn version(tag: &str) -> Option<(u64, u64, u64)> {
     parts.next().is_none().then_some(found)
 }
 
+/// `hucflix-test-12` gives 12; anything else, including upstream version tags, gives `None`.
+fn hucflix_tag(tag: &str) -> Option<u64> {
+    let digits = tag.strip_prefix("hucflix-test-")?;
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok()
+}
+
 fn newer(candidate: &str, current: &str) -> bool {
-    matches!((version(candidate), version(current)), (Some(a), Some(b)) if a > b)
+    // A Hucflix build only ever accepts a Hucflix tag, an upstream build only a version.
+    match (hucflix_tag(candidate), hucflix_tag(current)) {
+        (Some(a), Some(b)) => a > b,
+        _ => matches!((version(candidate), version(current)), (Some(a), Some(b)) if a > b),
+    }
 }
 
 #[derive(Deserialize)]
@@ -162,6 +203,7 @@ fn release_from(found: GitHubRelease, platform: Platform) -> Option<Release> {
         download: asset.as_ref().map(|a| a.browser_download_url.clone()),
         file: asset.as_ref().map(|a| a.name.clone()),
         digest: asset.and_then(|a| a.digest),
+        sha512_url: None,
     })
 }
 
@@ -184,13 +226,76 @@ pub async fn latest(
     release_from(found, platform).ok_or_else(|| format!("{tag} isn't a version"))
 }
 
-/// This build's version. Development builds can pretend to be another, to try the update check.
+/// The greatest `hucflix-test-N` above `build` among the releases; other tags don't count.
+fn newest_hucflix<'a>(releases: &'a [GitHubRelease], build: u64) -> Option<&'a GitHubRelease> {
+    releases
+        .iter()
+        .filter(|r| hucflix_tag(&r.tag_name).is_some_and(|n| n > build))
+        .max_by_key(|r| hucflix_tag(&r.tag_name).unwrap_or(0))
+}
+
+fn hucflix_release(found: &GitHubRelease, platform: Platform) -> Release {
+    let file = platform.hucflix_asset();
+    let asset = file.and_then(|name| found.assets.iter().find(|a| a.name == name));
+    let checksum = file.and_then(|name| {
+        found
+            .assets
+            .iter()
+            .find(|a| a.name == format!("{name}.sha512"))
+    });
+    Release {
+        version: found.tag_name.clone(),
+        page: found.html_url.clone(),
+        download: asset.map(|a| a.browser_download_url.clone()),
+        file: asset.map(|a| a.name.clone()),
+        digest: None,
+        sha512_url: checksum.map(|a| a.browser_download_url.clone()),
+    }
+}
+
+/// The newest Hucflix pre-release after this build's number, with this computer's download when
+/// the release has one. Never an upstream RomP release.
+pub async fn latest_hucflix(
+    http: &reqwest::Client,
+    url: &str,
+    build: u64,
+    platform: Platform,
+) -> Result<Release, String> {
+    let found: Vec<GitHubRelease> = http
+        .get(url)
+        .header(reqwest::header::ACCEPT, "application/vnd.github+json")
+        .send()
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .map_err(|e| e.to_string())?
+        .json()
+        .await
+        .map_err(|e| e.to_string())?;
+    let newest = newest_hucflix(&found, build)
+        .ok_or_else(|| format!("no Hucflix release after hucflix-test-{build}"))?;
+    Ok(hucflix_release(newest, platform))
+}
+
+/// This build's version, as shown to the person: `Hucflix 9` on a Hucflix build.
+/// Development builds can pretend to be another, to try the update check.
 pub fn current_version() -> String {
+    if let Some(build) = hucflix_build() {
+        return format!("Hucflix {build}");
+    }
     #[cfg(debug_assertions)]
     if let Ok(pretend) = std::env::var("ROMP_PRETEND_VERSION") {
         return pretend;
     }
     env!("CARGO_PKG_VERSION").to_string()
+}
+
+/// This build's name on its own update channel, for comparing with a release's tag: the
+/// Hucflix tag on a Hucflix build, the plain version upstream.
+pub fn current_tag() -> String {
+    match hucflix_build() {
+        Some(build) => format!("hucflix-test-{build}"),
+        None => current_version(),
+    }
 }
 
 /// Whether Homebrew installed RomP, which then updates it with `brew upgrade`.
@@ -244,6 +349,7 @@ mod tests {
             download: None,
             file: None,
             digest: None,
+            sha512_url: None,
         }
     }
 
@@ -294,6 +400,7 @@ mod tests {
             Some("RomP-0.13.1-windows-x86_64.zip")
         );
         assert_eq!(release.digest.as_deref(), Some("sha256:30"));
+        assert_eq!(release.sha512_url, None);
     }
 
     #[test]
@@ -432,6 +539,121 @@ mod tests {
         assert_eq!(current_version(), env!("CARGO_PKG_VERSION"));
     }
 
+    #[test]
+    fn without_hucflix_build_the_upstream_channel_stays() {
+        // The test build is compiled without HUCFLIX_BUILD, like an upstream release.
+        assert_eq!(hucflix_build(), None);
+        assert_eq!(current_tag(), env!("CARGO_PKG_VERSION"));
+        assert!(!newer("hucflix-test-99", env!("CARGO_PKG_VERSION")));
+        assert!(!newer("0.99.0", "hucflix-test-9"));
+    }
+
+    #[test]
+    fn hucflix_tags_parse_their_number_only() {
+        assert_eq!(hucflix_tag("hucflix-test-8"), Some(8));
+        assert_eq!(hucflix_tag("hucflix-test-12"), Some(12));
+        assert_eq!(hucflix_tag("hucflix-test-"), None);
+        assert_eq!(hucflix_tag("hucflix-test-8rc1"), None);
+        assert_eq!(hucflix_tag("hucflix-test-+8"), None);
+        assert_eq!(hucflix_tag("v0.13.1"), None);
+        assert_eq!(hucflix_tag("nightly"), None);
+    }
+
+    #[test]
+    fn hucflix_tags_compare_by_number() {
+        assert!(newer("hucflix-test-9", "hucflix-test-8"));
+        assert!(newer("hucflix-test-10", "hucflix-test-9"));
+        assert!(!newer("hucflix-test-8", "hucflix-test-8"));
+        assert!(!newer("hucflix-test-7", "hucflix-test-8"));
+    }
+
+    const HUCFLIX_FILES: [&str; 4] = [
+        "RomP-nightly-windows-x86_64.zip",
+        "RomP-nightly-windows-x86_64.zip.sha512",
+        "RomP-nightly-x86_64.AppImage",
+        "RomP-nightly-x86_64.AppImage.sha512",
+    ];
+
+    #[test]
+    fn the_greatest_hucflix_tag_above_the_build_wins() {
+        let releases = vec![
+            github("v0.14.0", &HUCFLIX_FILES),
+            github("hucflix-test-8", &HUCFLIX_FILES),
+            github("nightly", &HUCFLIX_FILES),
+            github("hucflix-test-11", &HUCFLIX_FILES),
+            github("hucflix-test-9", &HUCFLIX_FILES),
+        ];
+        assert_eq!(
+            newest_hucflix(&releases, 8).map(|r| r.tag_name.as_str()),
+            Some("hucflix-test-11")
+        );
+        // Equal or lower numbers, and tags that aren't Hucflix, are ignored.
+        assert_eq!(newest_hucflix(&releases, 11).map(|r| &r.tag_name), None);
+        assert_eq!(newest_hucflix(&releases, 12).map(|r| &r.tag_name), None);
+        assert_eq!(
+            newest_hucflix(&[github("v0.14.0", &HUCFLIX_FILES)], 0).map(|r| &r.tag_name),
+            None
+        );
+    }
+
+    #[test]
+    fn a_hucflix_release_takes_its_platforms_asset_and_sha512_file() {
+        let found = github("hucflix-test-9", &HUCFLIX_FILES);
+        let release = hucflix_release(&found, Platform::Windows);
+        assert_eq!(release.version, "hucflix-test-9");
+        assert_eq!(release.display(), "Hucflix 9");
+        assert_eq!(
+            release.file.as_deref(),
+            Some("RomP-nightly-windows-x86_64.zip")
+        );
+        assert!(release
+            .download
+            .as_deref()
+            .is_some_and(|u| u.ends_with("/RomP-nightly-windows-x86_64.zip")));
+        assert!(release
+            .sha512_url
+            .as_deref()
+            .is_some_and(|u| u.ends_with("/RomP-nightly-windows-x86_64.zip.sha512")));
+        assert!(release.installable());
+        let image = hucflix_release(&found, Platform::AppImage);
+        assert_eq!(image.file.as_deref(), Some("RomP-nightly-x86_64.AppImage"));
+        assert!(image.installable());
+    }
+
+    #[test]
+    fn a_hucflix_release_without_this_platforms_asset_only_links_its_page() {
+        let found = github("hucflix-test-9", &HUCFLIX_FILES);
+        let release = hucflix_release(&found, Platform::MacOs);
+        assert_eq!(release.download, None);
+        assert_eq!(release.file, None);
+        assert_eq!(release.sha512_url, None);
+        assert!(!release.installable());
+        assert_eq!(
+            release.page,
+            "https://github.com/RompEmu/RomP/releases/tag/hucflix-test-9"
+        );
+        // The asset there but its .sha512 missing is not installable either.
+        let only_asset = github("hucflix-test-9", &["RomP-nightly-windows-x86_64.zip"]);
+        let release = hucflix_release(&only_asset, Platform::Windows);
+        assert!(release.download.is_some());
+        assert!(!release.installable());
+    }
+
+    #[test]
+    fn a_hucflix_release_saved_in_the_state_still_loads() {
+        let saved = r#"{"checked_at":1,"latest":{"version":"hucflix-test-9","page":"p","download":"d","file":"f","sha512_url":"s"}}"#;
+        let state = State::from_json(Some(saved));
+        let latest = state.latest.clone().unwrap();
+        assert_eq!(latest.display(), "Hucflix 9");
+        assert_eq!(latest.sha512_url.as_deref(), Some("s"));
+        assert!(latest.installable());
+        assert_eq!(
+            state.offer("hucflix-test-8").map(|r| r.display()),
+            Some("Hucflix 9".into())
+        );
+        assert_eq!(state.offer("hucflix-test-9"), None);
+    }
+
     #[tokio::test]
     async fn reads_githubs_latest_release() {
         use wiremock::matchers::{header, method, path};
@@ -466,6 +688,58 @@ mod tests {
             found.download.as_deref(),
             Some("https://github.com/RompEmu/RomP/releases/download/v0.13.1/RomP-0.13.1-windows-x86_64.zip")
         );
+    }
+
+    #[tokio::test]
+    async fn reads_the_newest_hucflix_prerelease_above_the_build() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let server = MockServer::start().await;
+        let body = serde_json::json!([
+            {"tag_name": "v0.14.0", "html_url": "https://github.com/Noah-81/RomP/releases/tag/v0.14.0", "prerelease": false,
+             "assets": HUCFLIX_FILES.iter().map(|name| serde_json::json!({
+                "name": name,
+                "browser_download_url": format!("https://example.com/{name}"),
+            })).collect::<Vec<_>>()},
+            {"tag_name": "hucflix-test-8", "html_url": "https://github.com/Noah-81/RomP/releases/tag/hucflix-test-8", "prerelease": true,
+             "assets": HUCFLIX_FILES.iter().map(|name| serde_json::json!({
+                "name": name,
+                "browser_download_url": format!("https://example.com/{name}"),
+            })).collect::<Vec<_>>()},
+            {"tag_name": "hucflix-test-10", "html_url": "https://github.com/Noah-81/RomP/releases/tag/hucflix-test-10", "prerelease": true,
+             "assets": HUCFLIX_FILES.iter().map(|name| serde_json::json!({
+                "name": name,
+                "browser_download_url": format!("https://example.com/{name}"),
+            })).collect::<Vec<_>>()},
+        ]);
+        Mock::given(method("GET"))
+            .and(path("/releases"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .mount(&server)
+            .await;
+        let found = latest_hucflix(
+            &reqwest::Client::new(),
+            &format!("{}/releases", server.uri()),
+            8,
+            Platform::AppImage,
+        )
+        .await
+        .unwrap();
+        assert_eq!(found.version, "hucflix-test-10");
+        assert_eq!(found.display(), "Hucflix 10");
+        assert_eq!(
+            found.download.as_deref(),
+            Some("https://example.com/RomP-nightly-x86_64.AppImage")
+        );
+        // Nothing newer than the build itself.
+        let result = latest_hucflix(
+            &reqwest::Client::new(),
+            &format!("{}/releases", server.uri()),
+            10,
+            Platform::AppImage,
+        )
+        .await;
+        assert!(result.is_err());
     }
 
     #[tokio::test]

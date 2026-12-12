@@ -346,7 +346,7 @@ pub fn run() -> anyhow::Result<Option<std::path::PathBuf>> {
     ui.set_rows(ModelRc::from(controller.library.borrow().rows.clone()));
     CONTROLLER.with(|c| *c.borrow_mut() = Some(controller.clone()));
     controller.wire(&ui);
-    ui.set_app_version(env!("CARGO_PKG_VERSION").into());
+    ui.set_app_version(crate::updates::current_version().into());
     ui.set_about_licenses(ModelRc::new(VecModel::from(
         crate::licenses::notices()
             .into_iter()
