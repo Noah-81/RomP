@@ -12,7 +12,7 @@ on:
         required: true
         type: string
         default: nightly
-      # Set by a Hucflix build (e.g. 9): the app then only updates from Noah-81/RomP pre-releases.
+      # Set by a Hucflix build (e.g. 9): the app then only updates from Noah-81/Rompagnons pre-releases.
       hucflix_build:
         required: false
         type: string

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 pub const RELEASES: &str = "https://api.github.com/repos/RompEmu/RomP/releases/latest";
 /// Hucflix pre-releases live on Noah's fork. The list endpoint, since `latest` skips pre-releases.
-pub const HUCFLIX_RELEASES: &str = "https://api.github.com/repos/Noah-81/RomP/releases";
+pub const HUCFLIX_RELEASES: &str = "https://api.github.com/repos/Noah-81/Rompagnons/releases";
 /// The Ed25519 public key Hucflix signs each published update file with, as raw 32 bytes
 /// (base64 `WobzfJCZ1ONoTuAAC+zZb4wzFX7BeOmD4bplF39NIhg=`). The private key never leaves
 /// Noah's machines; a stolen GitHub account cannot produce a valid `.sig` with it.
@@ -734,17 +734,17 @@ mod tests {
         use wiremock::{Mock, MockServer, ResponseTemplate};
         let server = MockServer::start().await;
         let body = serde_json::json!([
-            {"tag_name": "v0.14.0", "html_url": "https://github.com/Noah-81/RomP/releases/tag/v0.14.0", "prerelease": false,
+            {"tag_name": "v0.14.0", "html_url": "https://github.com/Noah-81/Rompagnons/releases/tag/v0.14.0", "prerelease": false,
              "assets": HUCFLIX_FILES.iter().map(|name| serde_json::json!({
                 "name": name,
                 "browser_download_url": format!("https://example.com/{name}"),
             })).collect::<Vec<_>>()},
-            {"tag_name": "hucflix-test-8", "html_url": "https://github.com/Noah-81/RomP/releases/tag/hucflix-test-8", "prerelease": true,
+            {"tag_name": "hucflix-test-8", "html_url": "https://github.com/Noah-81/Rompagnons/releases/tag/hucflix-test-8", "prerelease": true,
              "assets": HUCFLIX_FILES.iter().map(|name| serde_json::json!({
                 "name": name,
                 "browser_download_url": format!("https://example.com/{name}"),
             })).collect::<Vec<_>>()},
-            {"tag_name": "hucflix-test-10", "html_url": "https://github.com/Noah-81/RomP/releases/tag/hucflix-test-10", "prerelease": true,
+            {"tag_name": "hucflix-test-10", "html_url": "https://github.com/Noah-81/Rompagnons/releases/tag/hucflix-test-10", "prerelease": true,
              "assets": HUCFLIX_FILES.iter().map(|name| serde_json::json!({
                 "name": name,
                 "browser_download_url": format!("https://example.com/{name}"),
