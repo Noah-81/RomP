@@ -11,7 +11,7 @@ const fn notice(name: &'static str, license: &'static str, url: &'static str) ->
 }
 
 const ROMP: Notice = notice(
-    "RomP",
+    "Rompagnons",
     "GPL-3.0 or later",
     "https://github.com/RompEmu/RomP/blob/main/LICENSE",
 );
@@ -384,7 +384,7 @@ mod tests {
             );
         }
         let names: Vec<_> = notices().iter().map(|n| n.name).collect();
-        assert_eq!(names[0], "RomP");
+        assert_eq!(names[0], "Rompagnons");
         assert!(names.contains(&"Slint"));
         assert!(names.contains(&"SDL"));
         assert!(names.contains(&"Inter"));

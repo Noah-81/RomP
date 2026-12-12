@@ -384,7 +384,7 @@ pub async fn sign_in(
         .map_err(|_| tr::tr!("Could not reach RetroAchievements"))?
         .json()
         .await
-        .map_err(|_| tr::tr!("RetroAchievements sent an answer RomP did not understand"))?;
+        .map_err(|_| tr::tr!("RetroAchievements sent an answer Rompagnons did not understand"))?;
     if !reply.success || reply.token.is_empty() {
         return Err(if reply.error.is_empty() {
             tr::tr!("RetroAchievements did not accept the sign-in")

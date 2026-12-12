@@ -138,7 +138,7 @@ impl Controller {
             Err(e) => {
                 tracing::warn!("updating RomP: {e}");
                 self.update_failed
-                    .replace(Some(tr::tr!("Couldn't update RomP: {e}", e)));
+                    .replace(Some(tr::tr!("Couldn't update Rompagnons: {e}", e)));
                 self.show_update();
             }
         }

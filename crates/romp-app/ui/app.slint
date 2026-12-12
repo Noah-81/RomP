@@ -52,9 +52,11 @@ component PadBadge inherits Rectangle {
 }
 
 export global Brand {
-    out property <string> name: "RomP";
+    out property <string> name: "Rompagnons";
     out property <string> website: "https://github.com/RompEmu/RomP";
     out property <string> website-label: "github.com/RompEmu/RomP";
+    out property <string> fork-website: "https://github.com/Noah-81/RomP";
+    out property <string> fork-website-label: "github.com/Noah-81/RomP";
     out property <string> author: "Beshr Kayali Reinholdsson";
     out property <string> author-website: "https://beshr.com";
     out property <string> translate-website: "https://crowdin.com/project/romp";
@@ -263,7 +265,7 @@ component Welcome inherits SetupFrame {
         Feature {
             icon: @image-url("icons/play.svg");
             title: @tr("Emulators taken care of");
-            text: @tr("RomP sets up the right emulator for each game and runs it in a sandbox.");
+            text: @tr("Rompagnons sets up the right emulator for each game and runs it in a sandbox.");
         }
     }
     Row {
@@ -299,7 +301,7 @@ component Connect inherits SetupFrame {
             accepted => { root.connect(); }
         }
         if root.error == "": Text { horizontal-alignment: Locale.start;
-            text: @tr("RomP works with RomM 5.0 or newer.");
+            text: @tr("Rompagnons works with RomM 5.0 or newer.");
             font-size: Theme.font-small;
             color: Theme.text-subtle;
         }
@@ -310,7 +312,7 @@ component Connect inherits SetupFrame {
             VerticalLayout {
                 padding: 12px;
                 Text { horizontal-alignment: Locale.start;
-                    text: @tr("This computer has no keychain, so your sign-in will be kept in a file in RomP's data folder that only your user account can read.");
+                    text: @tr("This computer has no keychain, so your sign-in will be kept in a file in Rompagnons' data folder that only your user account can read.");
                     font-size: Theme.font-small;
                     color: Theme.text-secondary;
                     wrap: word-wrap;
@@ -1451,15 +1453,15 @@ component Library inherits Rectangle {
                                 text: root.update-failed ? root.update-status
                                     : root.update-working
                                         ? (root.update-progress < 1
-                                            ? @tr("Downloading RomP {}… {}%", root.update-version, floor(root.update-progress * 100))
-                                            : @tr("Installing RomP {}…", root.update-version))
+                                            ? @tr("Downloading Rompagnons {}… {}%", root.update-version, floor(root.update-progress * 100))
+                                            : @tr("Installing Rompagnons {}…", root.update-version))
                                     : root.update-homebrew
-                                        ? @tr("RomP {} is available. Run “brew upgrade romp” to update.", root.update-version)
+                                        ? @tr("Rompagnons {} is available. Run “brew upgrade romp” to update.", root.update-version)
                                     : root.update-in-place
                                         ? (root.update-playing
-                                            ? @tr("RomP {} is available. Close the game to update.", root.update-version)
-                                            : @tr("RomP {} is available. Update now?", root.update-version))
-                                    : @tr("RomP {} is available.", root.update-version);
+                                            ? @tr("Rompagnons {} is available. Close the game to update.", root.update-version)
+                                            : @tr("Rompagnons {} is available. Update now?", root.update-version))
+                                    : @tr("Rompagnons {} is available.", root.update-version);
                                 font-size: Theme.font-small;
                                 font-weight: 600;
                                 color: Theme.accent-text;
@@ -1475,7 +1477,7 @@ component Library inherits Rectangle {
                             if !root.update-homebrew && !root.update-working && (root.update-failed || !root.update-in-place): Button { text: @tr("Download"); primary: true; clicked => { root.update-download(); } }
                             if !root.update-working && !root.update-failed: Button { text: @tr("What's new"); clicked => { root.update-notes(); } }
                             if !root.update-working && !root.update-failed: Button { text: @tr("Skip this version"); clicked => { root.update-skip(); } }
-                            if !root.update-working: IconButton { icon: @image-url("icons/close.svg"); tooltip: @tr("Hide until RomP restarts"); clicked => { root.update-dismiss(); } }
+                            if !root.update-working: IconButton { icon: @image-url("icons/close.svg"); tooltip: @tr("Hide until Rompagnons restarts"); clicked => { root.update-dismiss(); } }
                         }
                     }
                     grid := Rectangle {
@@ -2543,7 +2545,7 @@ component SettingsPage inherits FocusScope {
                         Panel {
                             SettingRow {
                                 label: @tr("Check for updates");
-                                detail: @tr("Once a day, RomP asks GitHub for its newest version, and tells you when there is one.");
+                                detail: @tr("Once a day, Rompagnons asks GitHub for its newest version, and tells you when there is one.");
                                 Switch { checked <=> root.check-updates; toggled => { root.prefs-changed(); } }
                             }
                         }
@@ -2588,7 +2590,7 @@ component SettingsPage inherits FocusScope {
                         Panel {
                             if root.ra-signed-in: SettingRow {
                                 label: @tr("Signed in as {}", root.ra-user);
-                                detail: @tr("Games with achievements show them as you play. RomP keeps a sign-in token, not your password.");
+                                detail: @tr("Games with achievements show them as you play. Rompagnons keeps a sign-in token, not your password.");
                                 Button { text: @tr("Sign out"); clicked => { root.ra-sign-out(); } }
                             }
                             if root.ra-signed-in && root.ra-hardcore-allowed: SettingRow {
@@ -2621,7 +2623,7 @@ component SettingsPage inherits FocusScope {
                             }
                             if !root.ra-signed-in: SettingRow {
                                 label: @tr("Sign in");
-                                detail: root.ra-status != "" ? root.ra-status : @tr("Earn achievements while you play. RomP keeps a sign-in token, not your password.");
+                                detail: root.ra-status != "" ? root.ra-status : @tr("Earn achievements while you play. Rompagnons keeps a sign-in token, not your password.");
                                 detail-color: root.ra-status != "" && !root.ra-busy ? Theme.danger : Theme.text-muted;
                                 LineEdit {
                                     width: 150px;
@@ -2719,7 +2721,7 @@ component SettingsPage inherits FocusScope {
                         Rectangle { height: 8px; }
                         Text { horizontal-alignment: Locale.start; text: @tr("RomM's library on this computer"); font-size: Theme.font-body-large; font-weight: 700; }
                         WrappedText {
-                            text: @tr("Only for when this computer can open RomM's library folder itself: RomM runs here, or its library is mounted here. Choose the folder that holds RomM's roms folder, and games found in it play from there instead of being downloaded. RomP only reads that folder, and its own downloads stay where they are. Emulators run in RomP's sandbox, which stops them writing there on macOS and, as far as the system allows, on Windows and Linux.");
+                            text: @tr("Only for when this computer can open RomM's library folder itself: RomM runs here, or its library is mounted here. Choose the folder that holds RomM's roms folder, and games found in it play from there instead of being downloaded. Rompagnons only reads that folder, and its own downloads stay where they are. Emulators run in Rompagnons' sandbox, which stops them writing there on macOS and, as far as the system allows, on Windows and Linux.");
                             font-size: Theme.font-small;
                             text-color: Theme.text-muted;
                         }
@@ -3113,7 +3115,7 @@ component SyncingDialog inherits Rectangle {
                     Text { horizontal-alignment: Locale.start; vertical-alignment: center; text: @tr("Syncing saves…"); font-size: Theme.font-subtitle; font-weight: 700; }
                 }
                 Text { horizontal-alignment: Locale.start; text: root.games; wrap: word-wrap; }
-                Text { horizontal-alignment: Locale.start; text: @tr("RomP quits when it's done."); color: Theme.text-secondary; wrap: word-wrap; }
+                Text { horizontal-alignment: Locale.start; text: @tr("Rompagnons quits when it's done."); color: Theme.text-secondary; wrap: word-wrap; }
                 Row {
                     alignment: end;
                     Button { text: @tr("Quit now"); clicked => { root.quit-now(); } }
@@ -3168,7 +3170,7 @@ component WhatsNewDialog inherits Rectangle {
             spacing: 16px;
             Text {
                 horizontal-alignment: Locale.start;
-                text: @tr("What’s new in RomP {}", root.version);
+                text: @tr("What’s new in Rompagnons {}", root.version);
                 font-size: Theme.font-title;
                 font-weight: 800;
                 color: Theme.text-strong;
@@ -3321,6 +3323,19 @@ component AboutDialog inherits Rectangle {
                     wrap: word-wrap;
                     line-height-factor: 1.2;
                 }
+                Rectangle { height: 8px; }
+                Text {
+                    text: @tr("Rompagnons is based on RomP (https://github.com/RompEmu/RomP), under the GPL-3.0 license.");
+                    font-size: Theme.font-small;
+                    color: Theme.text-secondary;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                    line-height-factor: 1.2;
+                }
+                Row {
+                    alignment: center;
+                    LinkButton { text: Brand.fork-website-label; clicked => { root.open-link(Brand.fork-website); } }
+                }
                 Rectangle { height: 20px; }
                 Row {
                     alignment: center;
@@ -3355,7 +3370,7 @@ component AboutDialog inherits Rectangle {
                 Text { horizontal-alignment: Locale.start;
                     x: 24px;
                     width: parent.width - 48px;
-                    text: @tr("RomP and the emulators it downloads are each covered by their own license.");
+                    text: @tr("Rompagnons and the emulators it downloads are each covered by their own license.");
                     font-size: Theme.font-small;
                     color: Theme.text-muted;
                     wrap: word-wrap;

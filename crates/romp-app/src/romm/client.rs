@@ -97,7 +97,7 @@ pub fn check_version(version: &str) -> Result<(), String> {
     {
         Some(major) if major >= 5 => Ok(()),
         Some(_) => Err(tr::tr!(
-            "This server runs RomM {version}. RomP needs RomM 5.0 or newer.",
+            "This server runs RomM {version}. Rompagnons needs RomM 5.0 or newer.",
             version
         )),
         None => Err(tr::tr!("Unrecognised RomM version \"{version}\".", version)),

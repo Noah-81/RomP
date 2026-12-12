@@ -133,8 +133,8 @@ msgid "Could not reach RetroAchievements"
 msgstr "Impossible de joindre RetroAchievements"
 
 #: crates/romp-app/src/achievements/mod.rs
-msgid "RetroAchievements sent an answer RomP did not understand"
-msgstr "RetroAchievements a envoyé une réponse que RomP n'a pas comprise"
+msgid "RetroAchievements sent an answer Rompagnons did not understand"
+msgstr "RetroAchievements a envoyé une réponse que Rompagnons n'a pas comprise"
 
 #: crates/romp-app/src/achievements/mod.rs
 msgid "RetroAchievements did not accept the sign-in"
@@ -149,8 +149,8 @@ msgid "RomM's library on this computer"
 msgstr "Bibliothèque RomM sur cet ordinateur"
 
 #: crates/romp-app/src/app/game.rs
-msgid "RomP can't play {} games yet."
-msgstr "RomP ne peut pas encore lancer les jeux {}."
+msgid "Rompagnons can't play {} games yet."
+msgstr "Rompagnons ne peut pas encore lancer les jeux {}."
 
 #: crates/romp-app/src/app/game.rs
 msgid "Another download is in progress."
@@ -177,7 +177,7 @@ msgid "A game is already running."
 msgstr "Un jeu est déjà en cours d'exécution."
 
 #: crates/romp-app/src/app/game.rs
-msgid "RomP is updating. Play once it has restarted."
+msgid "Rompagnons is updating. Play once it has restarted."
 msgstr ""
 
 #: crates/romp-app/src/app/game.rs
@@ -475,20 +475,20 @@ msgid "That takes two or three buttons held together. Try again."
 msgstr "Il faut maintenir deux ou trois boutons en même temps. Réessayez."
 
 #: crates/romp-app/src/app/settings.rs
-msgid "That folder holds RomP's own files, so it can't be RomM's library. Nothing was changed."
-msgstr "Ce dossier contient les fichiers de RomP, il ne peut donc pas être la bibliothèque RomM. Rien n'a été modifié."
+msgid "That folder holds Rompagnons' own files, so it can't be RomM's library. Nothing was changed."
+msgstr "Ce dossier contient les fichiers de Rompagnons, il ne peut donc pas être la bibliothèque RomM. Rien n'a été modifié."
 
 #: crates/romp-app/src/app/settings.rs
-msgid "This folder can't be opened right now. Until it can, RomP downloads games as if no folder was set."
-msgstr "Ce dossier ne peut pas être ouvert pour le moment. En attendant, RomP télécharge les jeux comme si aucun dossier n'était défini."
+msgid "This folder can't be opened right now. Until it can, Rompagnons downloads games as if no folder was set."
+msgstr "Ce dossier ne peut pas être ouvert pour le moment. En attendant, Rompagnons télécharge les jeux comme si aucun dossier n'était défini."
 
 #: crates/romp-app/src/app/settings.rs
 msgid "This folder doesn't look like RomM's library: it has no roms folder."
 msgstr "Ce dossier ne ressemble pas à la bibliothèque RomM : il ne contient pas de dossier roms."
 
 #: crates/romp-app/src/app/settings.rs
-msgid "No game was played in RomP’s last five launches."
-msgstr "Aucun jeu n'a été lancé lors des cinq derniers démarrages de RomP."
+msgid "No game was played in Rompagnons’ last five launches."
+msgstr "Aucun jeu n'a été lancé lors des cinq derniers démarrages de Rompagnons."
 
 #: crates/romp-app/src/app/settings.rs
 msgid "Copied. Paste it into your bug report."
@@ -561,8 +561,8 @@ msgid "On RomM from {} · {}"
 msgstr "Sur RomM, créée avec {} · {}"
 
 #: crates/romp-app/src/slots.rs
-msgid "On this computer only · pair RomP to sync it"
-msgstr "Sur cet ordinateur uniquement · associez RomP pour la synchroniser"
+msgid "On this computer only · pair Rompagnons to sync it"
+msgstr "Sur cet ordinateur uniquement · associez Rompagnons pour la synchroniser"
 
 #: crates/romp-app/src/slots.rs
 msgid "In-game save"
@@ -747,8 +747,8 @@ msgid "Couldn't delete \"{0}\": {1}."
 msgstr "Impossible de supprimer \"{0}\" : {1}."
 
 #: crates/romp-app/src/app/installs.rs
-msgid "This game isn't in RomP's library."
-msgstr "Ce jeu n'est pas dans la bibliothèque de RomP."
+msgid "This game isn't in Rompagnons' library."
+msgstr "Ce jeu n'est pas dans la bibliothèque de Rompagnons."
 
 #: crates/romp-app/src/app/installs.rs
 msgid "A game"
@@ -811,8 +811,8 @@ msgid "Copying the save from {}…"
 msgstr "Copie de la sauvegarde créée avec {}…"
 
 #: crates/romp-app/src/app/slots.rs
-msgid "Using the save from {}. It becomes RomP's own the first time the game saves."
-msgstr "Utilisation de la sauvegarde créée avec {}. Elle deviendra celle de RomP dès la première sauvegarde du jeu."
+msgid "Using the save from {}. It becomes Rompagnons' own the first time the game saves."
+msgstr "Utilisation de la sauvegarde créée avec {}. Elle deviendra celle de Rompagnons dès la première sauvegarde du jeu."
 
 #: crates/romp-app/src/app/slots.rs
 msgid "The save from {} isn't one this emulator can read."
@@ -827,7 +827,7 @@ msgid "Couldn't delete the save state: {}."
 msgstr "Impossible de supprimer l'état de sauvegarde : {}."
 
 #: crates/romp-app/src/app/updates.rs
-msgid "Couldn't update RomP: {e}"
+msgid "Couldn't update Rompagnons: {e}"
 msgstr ""
 
 #: crates/romp-app/src/app/whats_new.rs
@@ -867,8 +867,8 @@ msgid "Graphics"
 msgstr "Graphismes"
 
 #: crates/romp-app/src/console_settings.rs
-msgid "Vulkan is usually faster and sharper. RomP switches to OpenGL by itself when Vulkan stops working."
-msgstr "Vulkan est généralement plus rapide et plus net. RomP passe de lui-même à OpenGL lorsque Vulkan cesse de fonctionner."
+msgid "Vulkan is usually faster and sharper. Rompagnons switches to OpenGL by itself when Vulkan stops working."
+msgstr "Vulkan est généralement plus rapide et plus net. Rompagnons passe de lui-même à OpenGL lorsque Vulkan cesse de fonctionner."
 
 #: crates/romp-app/src/console_settings.rs
 msgid "Higher is sharper and needs a faster computer."
@@ -1167,8 +1167,8 @@ msgid "Not in RomM's library on this computer"
 msgstr "Absent de la bibliothèque RomM sur cet ordinateur"
 
 #: crates/romp-app/src/download.rs
-msgid "This copy is in {0}'s own format ({1}), which RomP can't play. A {2} copy of the game would play."
-msgstr "Cette copie est au format propre à {0} ({1}), que RomP ne peut pas lire. Une copie du jeu au format {2} fonctionnerait."
+msgid "This copy is in {0}'s own format ({1}), which Rompagnons can't play. A {2} copy of the game would play."
+msgstr "Cette copie est au format propre à {0} ({1}), que Rompagnons ne peut pas lire. Une copie du jeu au format {2} fonctionnerait."
 
 #: crates/romp-app/src/external.rs
 msgid "Could not reach GitHub to download {name}"
@@ -1517,8 +1517,8 @@ msgid "Enter your RomM server address."
 msgstr "Entrez l'adresse de votre serveur RomM."
 
 #: crates/romp-app/src/romm/client.rs
-msgid "This server runs RomM {version}. RomP needs RomM 5.0 or newer."
-msgstr "Ce serveur utilise RomM {version}. RomP a besoin de RomM 5.0 ou plus récent."
+msgid "This server runs RomM {version}. Rompagnons needs RomM 5.0 or newer."
+msgstr "Ce serveur utilise RomM {version}. Rompagnons a besoin de RomM 5.0 ou plus récent."
 
 #: crates/romp-app/src/romm/client.rs
 msgid "Unrecognised RomM version \"{version}\"."
@@ -1537,8 +1537,8 @@ msgid "RPCS3 could not install the PS3 system software."
 msgstr "RPCS3 n'a pas pu installer le logiciel système PS3."
 
 #: crates/romp-app/src/rpcs3.rs
-msgid "RomP plays PS3 games stored as a game folder, an ISO, or a zip or 7z of one, and this one is a {kind} file."
-msgstr "RomP lit les jeux PS3 stockés sous forme de dossier de jeu, d'ISO, ou de zip ou 7z de l'un d'eux, et celui-ci est un fichier {kind}."
+msgid "Rompagnons plays PS3 games stored as a game folder, an ISO, or a zip or 7z of one, and this one is a {kind} file."
+msgstr "Rompagnons lit les jeux PS3 stockés sous forme de dossier de jeu, d'ISO, ou de zip ou 7z de l'un d'eux, et celui-ci est un fichier {kind}."
 
 #: crates/romp-app/src/rpcs3.rs
 msgid "The download has no name"
@@ -1573,7 +1573,7 @@ msgid "Could not unpack the update ({e})"
 msgstr ""
 
 #: crates/romp-app/src/self_update.rs
-msgid "The update did not contain RomP"
+msgid "The update did not contain Rompagnons"
 msgstr ""
 
 #: crates/romp-app/src/self_update.rs
@@ -1581,7 +1581,7 @@ msgid "Could not put the update in place ({e})"
 msgstr ""
 
 #: crates/romp-app/src/self_update.rs
-msgid "The update isn't signed by RomP's developer"
+msgid "The update isn't signed by Rompagnons' developer"
 msgstr ""
 
 #: crates/romp-app/src/self_update.rs

@@ -164,7 +164,7 @@ impl Controller {
                 *self.install_awaiting_sync.borrow_mut() = Some(request.id.clone());
                 return self.sync();
             }
-            let reason = tr!("This game isn't in RomP's library.");
+            let reason = tr!("This game isn't in Rompagnons' library.");
             return self.install_finished(request.id, Err(Some(reason)));
         };
         self.install_awaiting_sync.borrow_mut().take();

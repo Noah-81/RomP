@@ -40,7 +40,7 @@ impl std::fmt::Display for DownloadError {
             Self::Unpack(e) => write!(f, "{e}"),
             Self::NotInLibrary => f.write_str(&tr!("Not in RomM's library on this computer")),
             Self::Foreign(found) => f.write_str(&tr!(
-                "This copy is in {0}'s own format ({1}), which RomP can't play. A {2} copy of the game would play.",
+                "This copy is in {0}'s own format ({1}), which Rompagnons can't play. A {2} copy of the game would play.",
                 found.owner,
                 found.ext,
                 found.instead

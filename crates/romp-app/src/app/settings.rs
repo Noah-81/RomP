@@ -913,10 +913,10 @@ impl Controller {
         let folder = self.library_folder_set();
         let note = match &folder {
             _ if self.library_folder_refused.take() => tr!(
-                "That folder holds RomP's own files, so it can't be RomM's library. Nothing was changed."
+                "That folder holds Rompagnons' own files, so it can't be RomM's library. Nothing was changed."
             ),
             Some(folder) if !folder.is_dir() => tr!(
-                "This folder can't be opened right now. Until it can, RomP downloads games as if no folder was set."
+                "This folder can't be opened right now. Until it can, Rompagnons downloads games as if no folder was set."
             ),
             Some(folder) if !crate::library::looks_like_romm(folder) => {
                 tr!("This folder doesn't look like RomM's library: it has no roms folder.")
@@ -991,7 +991,7 @@ impl Controller {
     pub(super) fn copy_log(&self) {
         let Some(ui) = self.ui() else { return };
         let note = match crate::logs::last_game_in(&paths::logs_dir()) {
-            None => tr!("No game was played in RomP’s last five launches."),
+            None => tr!("No game was played in Rompagnons’ last five launches."),
             Some(log) => match arboard::Clipboard::new().and_then(|mut c| c.set_text(log)) {
                 Ok(()) => tr!("Copied. Paste it into your bug report."),
                 Err(e) => {

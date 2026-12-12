@@ -228,7 +228,7 @@ pub fn install(install: &Install, downloaded: &Path) -> Result<PathBuf, String> 
                 return Err(unpack_failed(status.to_string()));
             }
             let found = only_entry(&new, |p| p.extension().is_some_and(|e| e == "app"))
-                .ok_or_else(|| tr::tr!("The update did not contain RomP"))?;
+                .ok_or_else(|| tr::tr!("The update did not contain Rompagnons"))?;
             verify_mac(&found)?;
             swap(&[(found, app.clone())], &old)?;
             Ok(app.clone())
@@ -238,10 +238,10 @@ pub fn install(install: &Install, downloaded: &Path) -> Result<PathBuf, String> 
             let archive = std::fs::File::open(downloaded).map_err(|e| e.to_string())?;
             crate::external::extract(archive, &name, &new).map_err(unpack_failed)?;
             let top = only_entry(&new, Path::is_dir)
-                .ok_or_else(|| tr::tr!("The update did not contain RomP"))?;
+                .ok_or_else(|| tr::tr!("The update did not contain Rompagnons"))?;
             let program = dir.join("romp.exe");
             if !top.join("romp.exe").is_file() {
-                return Err(tr::tr!("The update did not contain RomP"));
+                return Err(tr::tr!("The update did not contain Rompagnons"));
             }
             let moves = std::fs::read_dir(&top)
                 .map_err(|e| e.to_string())?
@@ -336,13 +336,13 @@ fn verify_mac(app: &Path) -> Result<(), String> {
         Ok(())
     } else {
         tracing::warn!("refused update: {details} {report}");
-        Err(tr::tr!("The update isn't signed by RomP's developer"))
+        Err(tr::tr!("The update isn't signed by Rompagnons' developer"))
     }
 }
 
 #[cfg(not(target_os = "macos"))]
 fn verify_mac(_app: &Path) -> Result<(), String> {
-    Err(tr::tr!("The update isn't signed by RomP's developer"))
+    Err(tr::tr!("The update isn't signed by Rompagnons' developer"))
 }
 
 /// Removes what an earlier update left beside the install.

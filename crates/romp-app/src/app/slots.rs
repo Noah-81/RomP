@@ -170,7 +170,7 @@ impl Controller {
             .await;
             on_ui(move |c| {
                 let status = match result {
-                    Ok(true) => tr!("Using the save from {}. It becomes RomP's own the first time the game saves.", emulator),
+                    Ok(true) => tr!("Using the save from {}. It becomes Rompagnons' own the first time the game saves.", emulator),
                     Ok(false) => tr!(
                         "The save from {} isn't one this emulator can read.",
                         emulator

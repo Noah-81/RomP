@@ -510,7 +510,7 @@ impl Controller {
         self.refresh_file_controls(detail.id);
         ui.set_game_can_download(!self.offline.get() && self.downloading_id().is_none());
         if !playable {
-            ui.set_game_status(tr!("RomP can't play {} games yet.", detail.platform).into());
+            ui.set_game_status(tr!("Rompagnons can't play {} games yet.", detail.platform).into());
         } else if self.downloading_id().is_some_and(|d| d != detail.id) {
             ui.set_game_status(tr!("Another download is in progress.").into());
         } else if self.offline.get() && downloaded_path(&detail).is_none() {
@@ -812,7 +812,7 @@ impl Controller {
             return;
         }
         if self.update_working.get() {
-            ui.set_game_status(tr!("RomP is updating. Play once it has restarted.").into());
+            ui.set_game_status(tr!("Rompagnons is updating. Play once it has restarted.").into());
             return;
         }
         if self.syncing_game.get() == Some(detail.id) || self.syncs.borrow().syncing(detail.id) {
@@ -835,7 +835,8 @@ impl Controller {
         };
         if crate::cores::refuses_file(core.id, &rom) {
             ui.set_game_status(
-                tr!("RomP can't play PS Vita .pkg games. It plays them as a .zip or .vpk.").into(),
+                tr!("Rompagnons can't play PS Vita .pkg games. It plays them as a .zip or .vpk.")
+                    .into(),
             );
             return;
         }

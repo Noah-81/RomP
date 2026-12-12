@@ -3,16 +3,16 @@
   <id>io.github.rompemu.romp</id>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-or-later</project_license>
-  <name>RomP</name>
+  <name>Rompagnons</name>
   <summary>Play retro games from your RomM library</summary>
   <developer_name>RompEmu</developer_name>
   <description>
     <p>
-      RomP plays the games in your RomM library, with each game running in its own sandboxed process.
+      Rompagnons plays the games in your RomM library, with each game running in its own sandboxed process.
     </p>
     <ul>
       <li>Your RomM library: platforms, favorites, collections and recently played, with search and box art</li>
-      <li>One click to play: RomP installs the right emulator and BIOS files, and downloaded games play offline</li>
+      <li>One click to play: Rompagnons installs the right emulator and BIOS files, and downloaded games play offline</li>
       <li>Saves that follow you: in-game saves and save states sync with RomM before and after you play</li>
       <li>Sandboxed emulators: each game runs in a locked-down process that can only write to its own saves</li>
       <li>RetroAchievements, with popups, leaderboards and achievement lists</li>
