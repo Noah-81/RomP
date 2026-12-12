@@ -324,7 +324,7 @@ async fn channel_answer(
     from_channel(outcome)
 }
 
-/// The default emulator's key is the one RomP used before a platform had a second emulator.
+/// The default emulator's key is the one Rompagnons used before a platform had a second emulator.
 pub(super) fn version_key(game: &GameSaves) -> String {
     match &game.states_core {
         Some(core) => format!("core_version:{}:{core}", game.rom_id),
@@ -644,7 +644,7 @@ impl Controller {
         });
     }
 
-    /// Keeps whether `base` takes channels, unless RomP moved to another server while it was
+    /// Keeps whether `base` takes channels, unless Rompagnons moved to another server while it was
     /// asked, as the answer would be the old server's. Returns whether `base` is still current.
     pub(super) fn heard_channels(&self, base: &url::Url, known: Option<bool>) -> bool {
         let same = self
@@ -809,7 +809,7 @@ impl Controller {
         self.retry_without_vulkan();
     }
 
-    /// Whether RomP may quit now; otherwise it waits for the saves syncing, saying so.
+    /// Whether Rompagnons may quit now; otherwise it waits for the saves syncing, saying so.
     pub(super) fn may_quit(&self) -> bool {
         let titles = self.syncs.borrow().titles();
         if titles.is_empty() {

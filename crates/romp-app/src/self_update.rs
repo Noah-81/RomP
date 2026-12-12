@@ -1,4 +1,4 @@
-//! Putting a newer RomP in place of this one, for installs RomP owns: a Mac app, a Windows
+//! Putting a newer Rompagnons in place of this one, for installs Rompagnons owns: a Mac app, a Windows
 //! folder or an AppImage someone downloaded.
 
 use crate::updates::{Platform, Release};
@@ -26,7 +26,7 @@ impl Install {
     }
 }
 
-/// How this RomP was installed, when it is one RomP can update itself. Homebrew and the
+/// How this Rompagnons was installed, when it is one Rompagnons can update itself. Homebrew and the
 /// Linux packages have their own way to update.
 pub fn install_for(
     platform: Platform,
@@ -57,7 +57,7 @@ pub fn install_for(
     }
 }
 
-/// This RomP's install, when it can update itself and its folder can be changed.
+/// This Rompagnons's install, when it can update itself and its folder can be changed.
 pub fn here() -> Option<Install> {
     let exe = std::env::current_exe().ok()?;
     let appimage = crate::updates::running_appimage();
@@ -207,7 +207,7 @@ const OUR_TEAM: &str = "TeamIdentifier=924P7DYRFC";
 const NOTARIZED: &str = "source=Notarized Developer ID";
 
 /// Unpacks and checks the downloaded update, then puts it in place of this install. Returns
-/// the program to start once this RomP has quit. Nothing changes when it fails.
+/// the program to start once this Rompagnons has quit. Nothing changes when it fails.
 pub fn install(install: &Install, downloaded: &Path) -> Result<PathBuf, String> {
     let staging = downloaded.parent().ok_or("no staging folder")?;
     let new = staging.join("new");
@@ -313,7 +313,7 @@ fn signed_by_us(codesign_details: &str, spctl_report: &str) -> bool {
         && spctl_report.lines().any(|l| l.trim() == NOTARIZED)
 }
 
-/// Whether `app` is signed by RomP's developer and notarized by Apple, as releases are.
+/// Whether `app` is signed by Rompagnons's developer and notarized by Apple, as releases are.
 #[cfg(target_os = "macos")]
 fn verify_mac(app: &Path) -> Result<(), String> {
     let run = |program: &str, args: &[&str]| {
@@ -350,7 +350,7 @@ pub fn clean_up(install: &Install) {
     let _ = std::fs::remove_dir_all(install.place().join(STAGING));
 }
 
-/// Starts the updated RomP.
+/// Starts the updated Rompagnons.
 pub fn start(program: &Path) -> std::io::Result<()> {
     let mut command = if cfg!(target_os = "macos") {
         let mut open = std::process::Command::new("/usr/bin/open");
@@ -564,8 +564,8 @@ mod tests {
             .collect()
     }
 
-    /// Serves the download at /RomP.zip, its `.sha512` at /RomP.zip.sha512 and its `.sig`
-    /// at /RomP.zip.sig, when `sig` is given.
+    /// Serves the download at /Rompagnons.zip, its `.sha512` at /Rompagnons.zip.sha512 and its `.sig`
+    /// at /Rompagnons.zip.sig, when `sig` is given.
     async fn serve_hucflix(
         body: &'static [u8],
         checksum: String,

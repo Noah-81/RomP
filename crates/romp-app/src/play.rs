@@ -164,7 +164,7 @@ pub fn run(
         .and_then(|s| s.strip_suffix("_libretro"))
         .map(str::to_owned);
     let states = core_id.as_deref().is_none_or(crate::cores::saves_states);
-    // Played as RomP plays it, except in a smoke test, which checks the emulator on its own.
+    // Played as Rompagnons plays it, except in a smoke test, which checks the emulator on its own.
     let as_romp = core_id.as_deref().filter(|_| smoke.is_none());
     let (smoke, outcome) = match smoke {
         Some(dir) => {

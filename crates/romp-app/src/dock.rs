@@ -26,9 +26,9 @@ pub fn terminate_reply(quits: bool) -> usize {
     usize::from(quits)
 }
 
-/// Asks `ask` before Quit from the app menu or Cmd+Q ends RomP, as winit lets AppKit end the
-/// process at once, before RomP can wait for saves or keep its window's place. `ask` says
-/// whether RomP may quit now.
+/// Asks `ask` before Quit from the app menu or Cmd+Q ends Rompagnons, as winit lets AppKit end the
+/// process at once, before Rompagnons can wait for saves or keep its window's place. `ask` says
+/// whether Rompagnons may quit now.
 #[cfg(target_os = "macos")]
 pub fn route_quit(ask: fn() -> bool) {
     use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};

@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 use tr::tr;
 
-/// How RomM converts a cut card for one of RomP's card cores. From sigil's layout rows
+/// How RomM converts a cut card for one of Rompagnons's card cores. From sigil's layout rows
 /// (`src/save_layout.c`), which RomM resolves `core` against in `adapters/services/sigil_restore.py`.
 struct CardLayout {
     romp_core: &'static str,
@@ -16,7 +16,7 @@ struct CardLayout {
     core: &'static str,
     /// Where, under a save root, that layout keeps the card a merge goes into (`container_path`).
     /// `{stem}` is the channel file's stem (see `channel_stem`). Unset, pcsx2's options give the
-    /// card every game shares, which is the same card format as RomP's own.
+    /// card every game shares, which is the same card format as Rompagnons's own.
     container_path: &'static str,
     /// The extension of the single file a conversion answers with when it is the card.
     extension: &'static str,
@@ -63,7 +63,7 @@ const CARD_LAYOUTS: [CardLayout; 4] = [
 /// (`src/save_unit.c`) of the channel file's name, which RomM passes as the content path
 /// (`_content_path` in `handler/snapshots/restore.py`). That is the name after any `#`, `/` or `\`,
 /// less its last extension unless the name starts with the dot: `Crash (USA).cue` gives
-/// `Crash (USA)`, so the card is `Crash (USA).srm`. Without the name, the file RomP started.
+/// `Crash (USA)`, so the card is `Crash (USA).srm`. Without the name, the file Rompagnons started.
 fn channel_stem(game: &GameSaves) -> String {
     let Some(name) = game.channel_file_name.as_deref() else {
         return game.state_base.clone();
@@ -92,7 +92,7 @@ pub struct Decision {
     pub conflicts: Vec<Item>,
 }
 
-/// One side's content: the save's hash and each of RomP's slots' hashes.
+/// One side's content: the save's hash and each of Rompagnons's slots' hashes.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Content {
     pub save: Option<String>,
@@ -168,7 +168,7 @@ pub fn decide_adoption(here: &Content, current: &Content) -> Decision {
     out
 }
 
-/// The bank to send for RomP's core: `current`'s slots with RomP's own (`STATE_SLOTS`) replaced by `here`.
+/// The bank to send for Rompagnons's core: `current`'s slots with Rompagnons's own (`STATE_SLOTS`) replaced by `here`.
 pub fn merged_bank(
     current: &BTreeMap<String, String>,
     here: &BTreeMap<String, String>,
@@ -215,7 +215,7 @@ pub fn pick_channel<'a>(channels: &'a [Channel], label: &str) -> Option<&'a Chan
         })
 }
 
-/// RomP syncs only its own emulator's saves, so a channel whose current is another's is left.
+/// Rompagnons syncs only its own emulator's saves, so a channel whose current is another's is left.
 pub fn another_emulators(current: Option<&Snapshot>, save_emulator: &str, card_game: bool) -> bool {
     let Some(save) = current.and_then(|s| s.save.as_ref()) else {
         return false;
@@ -333,7 +333,7 @@ async fn find_channel(
     let first = channel_label(game.variant.as_deref());
     let own_line = own_line_label(&first, &game.save_emulator);
     let first_current = pick_channel(&channels, &first).and_then(|c| c.current.as_ref());
-    // Once RomP has its own line it stays there, even if the first channel's save is ours again.
+    // Once Rompagnons has its own line it stays there, even if the first channel's save is ours again.
     let label = if pick_channel(&channels, &own_line).is_some()
         || another_emulators(first_current, &game.save_emulator, is_card_game(game))
     {
@@ -367,7 +367,7 @@ fn unpushed_channel(store: &Mutex<Store>, game: &GameSaves, listed: &[Channel]) 
         .then_some(record.channel_id)
 }
 
-/// RomP's save and state files for a game as they are now.
+/// Rompagnons's save and state files for a game as they are now.
 struct Local {
     save: Option<Vec<u8>>,
     states: BTreeMap<String, Vec<u8>>,
@@ -481,7 +481,7 @@ fn conflict(
 
 enum Taken {
     Done,
-    /// The save RomM has is not one RomP's emulator can use, so nothing more happens this sync.
+    /// The save RomM has is not one Rompagnons's emulator can use, so nothing more happens this sync.
     Unreadable,
 }
 
@@ -568,7 +568,7 @@ async fn take(
     Ok(Taken::Done)
 }
 
-/// RomM's save for a card game as a card RomP's emulator reads, or None when RomM refused or
+/// RomM's save for a card game as a card Rompagnons's emulator reads, or None when RomM refused or
 /// sent anything else: a cut card is this game's saves alone, which no emulator reads, and must
 /// never land on the card here.
 async fn card_from_romm(
@@ -601,9 +601,9 @@ async fn card_from_romm(
         }
         None => {
             // Only a single file named as the card is the card; several come zipped. RomM names
-            // it after the channel file (`{stem}.ps2`, `{stem}.srm`) where RomP's is its own name
+            // it after the channel file (`{stem}.ps2`, `{stem}.srm`) where Rompagnons's is its own name
             // (`<file>.ps2`, ARMSX2's `Mcd001.ps2`, `game.srm`); it is the same card format, so it
-            // goes in under RomP's name.
+            // goes in under Rompagnons's name.
             let extension = format!(".{}", layout.extension);
             client
                 .download_save_converted(save.id, device_id, core, layout.own_card)
@@ -699,7 +699,7 @@ fn parts_for(game: &GameSaves, local: &Local, item: &Item) -> Vec<Part> {
     }
 }
 
-/// The item a part RomM says it lacks stands for, when it is one of RomP's.
+/// The item a part RomM says it lacks stands for, when it is one of Rompagnons's.
 fn item_of_part(game: &GameSaves, name: &str) -> Option<Item> {
     if name == "save" {
         return Some(Item::Save);
@@ -742,7 +742,7 @@ fn manifest(
                     .collect()
             })
             .unwrap_or_default();
-        // Only RomP's core is listed: RomM carries every other core as it is.
+        // Only Rompagnons's core is listed: RomM carries every other core as it is.
         states.insert(
             core.to_string(),
             merged_bank(&current_bank, &local.content().states),
@@ -840,14 +840,14 @@ fn record_pushed(record: &mut ChannelRecord, game: &GameSaves, snapshot: &Snapsh
 fn theirs_of(current: Option<&Snapshot>, record: &ChannelRecord, core: &str) -> Content {
     let mut theirs = content_of(current, core);
     if current.is_some_and(|c| c.is_hardcore) {
-        // RomM drops states from a hardcore snapshot; that is not RomP's slots changing there.
+        // RomM drops states from a hardcore snapshot; that is not Rompagnons's slots changing there.
         theirs.states = record.states.get(core).cloned().unwrap_or_default();
     }
     theirs
 }
 
 /// Takes `decision.take` from `current`, then holds it and records what is now held, leaving
-/// `decision.push` for the push to record. None when RomM's save is not one RomP can use.
+/// `decision.push` for the push to record. None when RomM's save is not one Rompagnons can use.
 async fn bring_down(
     client: &Client,
     store: &Mutex<Store>,
@@ -978,7 +978,7 @@ fn adopted(store: &Mutex<Store>, game: &GameSaves) -> bool {
         .is_some_and(|r| r.adopted)
 }
 
-/// The old routes' sync, once, so what an older RomP put on RomM is here before adoption. The
+/// The old routes' sync, once, so what an older Rompagnons put on RomM is here before adoption. The
 /// save conflict it finds, if any, is asked with the old prompt before anything else happens.
 async fn old_sync(run: &Run<'_>) -> Result<Option<crate::saves::SramConflict>, Error> {
     let Run {
@@ -1118,7 +1118,7 @@ async fn carry_out(
     }
     let mut manifest = manifest(game, session, file_id, target, &local, push_items);
     manifest.approve_hardcore_downgrade = approve_hardcore_downgrade;
-    // RomM finds by hash what an older RomP uploaded, so the adoption sends only what it asks for.
+    // RomM finds by hash what an older Rompagnons uploaded, so the adoption sends only what it asks for.
     let sent: &[Item] = if record.adopted { push_items } else { &[] };
     match push(client, device_id, game, &manifest, &local, sent).await? {
         Pushing::Done(snapshot, created) => {
@@ -2088,7 +2088,7 @@ mod sync_tests {
             .await;
     }
 
-    /// A save an older RomP left on RomM's old routes.
+    /// A save an older Rompagnons left on RomM's old routes.
     fn old_save(id: i64, bytes: &[u8]) -> Value {
         json!({"id": id, "rom_id": 5, "file_name": "Zelda.srm", "slot": "autosave",
                "updated_at": AT, "content_hash": h(bytes), "emulator": CORE})

@@ -510,8 +510,8 @@ msgid "Once a day, Rompagnons asks GitHub for its newest version, and tells you 
 msgstr "Une fois par jour, Rompagnons demande à GitHub sa dernière version et vous prévient lorsqu'il y en a une nouvelle."
 
 #: crates/romp-app/ui/app.slint
-msgid "Help translate RomP on Crowdin"
-msgstr "Aidez à traduire RomP sur Crowdin"
+msgid "Help translate Rompagnons on Crowdin"
+msgstr "Aidez à traduire Rompagnons sur Crowdin"
 
 #: crates/romp-app/ui/app.slint
 msgid "Your RomM server and this device's access to it."
@@ -1008,5 +1008,5 @@ msgid "To remove"
 msgstr "À retirer"
 
 #: app.slint
-msgid "Rompagnons is based on RomP (https://github.com/RompEmu/RomP), under the GPL-3.0 license."
-msgstr "Rompagnons est basé sur RomP (https://github.com/RompEmu/RomP), sous licence GPL-3.0."
+msgid "Rompagnons is based on RomP by Beshr Kayali Reinholdsson (https://github.com/RompEmu/RomP), under the GPL-3.0 license."
+msgstr "Rompagnons est basé sur RomP de Beshr Kayali Reinholdsson (https://github.com/RompEmu/RomP), sous licence GPL-3.0."

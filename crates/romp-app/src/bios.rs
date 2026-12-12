@@ -96,7 +96,7 @@ const VIDEOPAC_PLUS: &str = "videopac-g7400";
 /// one, the older Videopac G7000's, and the Odyssey 2's, which still plays the older games.
 const VIDEOPAC_BIOS: [&str; 4] = ["g7400.bin", "jopac.bin", "c52.bin", "o2rom.bin"];
 
-/// The emulator option that names the BIOS a console starts with, when RomP chooses it by what
+/// The emulator option that names the BIOS a console starts with, when Rompagnons chooses it by what
 /// is in the system folder. O2EM starts an Odyssey 2 with its own choice, o2rom.bin.
 pub fn choice(platform_slug: &str, system_dir: &Path) -> Option<(&'static str, &'static str)> {
     if platform_slug != VIDEOPAC_PLUS {
@@ -163,7 +163,7 @@ fn unmet(platform_slug: &str, system_dir: &Path) -> Vec<&'static [&'static str]>
         .collect()
 }
 
-/// DOSBox Pure's system folder is this one inside RomP's (the runner tells it so), where it can
+/// DOSBox Pure's system folder is this one inside Rompagnons's (the runner tells it so), where it can
 /// be let to create the disks of systems installed in it without reaching other consoles' BIOS.
 const DOSBOX_DIR: &str = "dosbox_pure";
 

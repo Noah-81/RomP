@@ -37,7 +37,7 @@ impl Controller {
         let store = self.shared.store.clone();
         let detail = detail.clone();
         self.shared.rt.spawn(async move {
-            // RomM sometimes fails a request while RomP starts up and asks for much at once.
+            // RomM sometimes fails a request while Rompagnons starts up and asks for much at once.
             let list = || client.list_saves(game.rom_id, game.sram_slot(), &device);
             let listed = match list().await {
                 Err(_) => {
@@ -130,7 +130,7 @@ impl Controller {
         ui.set_game_slots_hardcore(self.ra_account().is_some() && self.ra_hardcore());
     }
 
-    /// Copies another emulator's save from RomM as this game's, which then syncs as RomP's.
+    /// Copies another emulator's save from RomM as this game's, which then syncs as Rompagnons's.
     pub(super) fn use_other_save(&self) {
         let Some(detail) = self.current_game() else {
             return;

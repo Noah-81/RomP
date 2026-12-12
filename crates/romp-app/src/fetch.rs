@@ -9,7 +9,7 @@ use std::sync::atomic::AtomicBool;
 
 const CONTENT_HASHED: [&str; 2] = ["zip", "7z"];
 
-/// Formats only another emulator reads: (extension, that emulator, what RomP plays instead).
+/// Formats only another emulator reads: (extension, that emulator, what Rompagnons plays instead).
 const FOREIGN_FORMATS: [(&str, &str, &str); 1] = [("bigpimg", "BigPEmu", ".cue, .cdi or .chd")];
 
 pub fn foreign_format(file_name: &str) -> Option<Foreign> {
@@ -62,7 +62,7 @@ pub fn plays_in_place(platform: &str) -> bool {
 /// Where a game's files go, and where they may already be.
 #[derive(Debug, Clone, Copy)]
 pub struct Folders<'a> {
-    /// RomP's own games folder for this server.
+    /// Rompagnons's own games folder for this server.
     pub roms: &'a Path,
     pub library: Option<Library<'a>>,
 }
@@ -90,7 +90,7 @@ pub async fn download_files(
     }
     let choices = file_choices(&rom, &files);
     // A file the player chose to start with is all that's needed of the game, and before they
-    // choose, the one RomP starts by itself: a folder can hold dozens of hacks or disc sets.
+    // choose, the one Rompagnons starts by itself: a folder can hold dozens of hacks or disc sets.
     let pick = pick.filter(|p| choices.iter().any(|c| c == p));
     let pick = match only {
         Some(_) => pick,
@@ -145,7 +145,7 @@ pub async fn download_files(
     if files.is_empty() {
         return Err(DownloadError::Io("nothing to download".into()));
     }
-    // A whole copy of RomP's own is kept and played: only what's missing is looked for in RomM's.
+    // A whole copy of Rompagnons's own is kept and played: only what's missing is looked for in RomM's.
     let own_copy = files.iter().all(|f| {
         let size = f.file.file_size_bytes.max(0) as u64;
         std::fs::metadata(dir.join(&f.rel_path)).is_ok_and(|m| m.is_file() && m.len() == size)
@@ -153,7 +153,7 @@ pub async fn download_files(
     if let Some(library) = library.filter(|_| !own_copy) {
         if let Some(launch) = in_library(library.root, &rom, pick, &files) {
             tracing::info!(rom = rom.id, file = %launch.display(), "found in RomM's library folder, so not downloaded");
-            // What a paused download left in RomP's own folder would have no button to delete it.
+            // What a paused download left in Rompagnons's own folder would have no button to delete it.
             let _ = tokio::fs::remove_dir_all(&dir).await;
             return Ok(Downloaded {
                 launch,
@@ -220,8 +220,8 @@ pub async fn download_files(
 }
 
 /// The file to start a game from in RomM's folder, when everything it needs is there. A game
-/// RomP would have to write a playlist for isn't started from there: the playlist would sit in
-/// RomP's folder, and the game's sandbox only admits the folder of the file it starts.
+/// Rompagnons would have to write a playlist for isn't started from there: the playlist would sit in
+/// Rompagnons's folder, and the game's sandbox only admits the folder of the file it starts.
 fn in_library(
     root: &Path,
     rom: &crate::romm::types::RomDetail,

@@ -64,7 +64,7 @@ fn download_dir(detail: &GameDetail) -> Option<PathBuf> {
     download_dir_in(&paths::roms_dir(), detail.local_path.as_deref()?, detail.id)
 }
 
-/// The folder a game was downloaded into, to delete. Only ever inside RomP's own games folder:
+/// The folder a game was downloaded into, to delete. Only ever inside Rompagnons's own games folder:
 /// a game that plays from RomM's library folder has none.
 fn download_dir_in(roms: &Path, local_path: &str, id: i64) -> Option<PathBuf> {
     let roms = roms.canonicalize().ok()?;
@@ -92,7 +92,7 @@ impl Controller {
         self.library_folder_set().filter(|folder| folder.is_dir())
     }
 
-    /// Whether the game plays from RomM's library folder, and not from a copy of RomP's.
+    /// Whether the game plays from RomM's library folder, and not from a copy of Rompagnons's.
     pub(super) fn plays_from_library(&self, detail: &GameDetail) -> bool {
         match (self.library_folder(), downloaded_path(detail)) {
             (Some(folder), Some(path)) => crate::library::contains(&folder, &path),
@@ -235,7 +235,7 @@ impl Controller {
     }
 
     /// Puts DOSBox Pure's systems and soundfonts in the folder it now has to itself: what's at
-    /// the top of the system folder from before is moved, and once per run of RomP the server's
+    /// the top of the system folder from before is moved, and once per run of Rompagnons the server's
     /// DOS firmware is checked, so a game downloaded before the change finds them too.
     fn ready_dosbox_files(&self) {
         let Some(detail) = self.current_game() else {
@@ -485,7 +485,7 @@ impl Controller {
                 value: value.into(),
             })
             .collect();
-        // Said beside the size: the game takes no space of RomP's own.
+        // Said beside the size: the game takes no space of Rompagnons's own.
         if in_library {
             facts.push(crate::Fact {
                 label: tr!("Plays from").into(),
@@ -1781,7 +1781,7 @@ impl Controller {
         if self.running.borrow().is_some() || self.preparing.get() {
             return self.game_status(detail.id, tr!("Close the running game first."));
         }
-        // RomM's own files are never RomP's to delete, whatever asked for it.
+        // RomM's own files are never Rompagnons's to delete, whatever asked for it.
         if self.plays_from_library(&detail) {
             return;
         }
@@ -1893,7 +1893,7 @@ mod tests {
     fn the_opengl_retry_waits_for_the_save_sync_whatever_ends_first() {
         use super::{plan_retry, Retry};
         let retry = Some((35, Some("azahar")));
-        // The game is still closing, or its saves still syncing, or RomP is quitting:
+        // The game is still closing, or its saves still syncing, or Rompagnons is quitting:
         // the retry waits and is not consumed.
         for busy in [
             (true, false, false, false),

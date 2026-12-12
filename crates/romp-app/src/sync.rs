@@ -82,7 +82,7 @@ pub fn parse_iso(text: &str) -> Option<i64> {
 
 /// Seconds east of UTC on this computer's clock at `at_secs`, or 0 when the system can't say.
 #[cfg(unix)]
-// `time_t` and `tm_gmtoff` are 64 bits here but narrower on some targets RomP builds for.
+// `time_t` and `tm_gmtoff` are 64 bits here but narrower on some targets Rompagnons builds for.
 #[allow(clippy::useless_conversion)]
 pub fn local_offset(at_secs: i64) -> i64 {
     let at: libc::time_t = at_secs.try_into().unwrap_or(0);
@@ -99,7 +99,7 @@ pub fn local_offset(at_secs: i64) -> i64 {
 #[cfg(windows)]
 pub fn local_offset(_at_secs: i64) -> i64 {
     use windows_sys::Win32::System::Time::{GetTimeZoneInformation, TIME_ZONE_INFORMATION};
-    // `TIME_ZONE_ID_DAYLIGHT` in SystemServices, a module RomP has no other use for.
+    // `TIME_ZONE_ID_DAYLIGHT` in SystemServices, a module Rompagnons has no other use for.
     const DAYLIGHT: u32 = 2;
     const INVALID: u32 = u32::MAX;
     let mut info = TIME_ZONE_INFORMATION::default();

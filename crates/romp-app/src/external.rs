@@ -432,7 +432,7 @@ mod tests {
         format!("{}/releases", server.uri())
     }
 
-    /// An install by a RomP from before updates: no digest, never checked.
+    /// An install by a Rompagnons from before updates: no digest, never checked.
     fn older_install(dir: &Path, bytes: &[u8]) {
         std::fs::create_dir_all(dir.join("v1")).unwrap();
         std::fs::write(dir.join("v1/emu.AppImage"), bytes).unwrap();

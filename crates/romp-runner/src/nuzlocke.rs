@@ -84,7 +84,7 @@ pub struct Watch {
 }
 
 /// Where the team comes from: a known layout, a team searched in main RAM, or the 3DS
-/// core's memory read through its RomP extension.
+/// core's memory read through its Rompagnons extension.
 enum Source {
     Known(NuzlockeLayout),
     Detect(Detect),

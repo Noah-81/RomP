@@ -5,7 +5,7 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use crate::saves::STATE_SLOTS;
 
-/// What a state's name says: RomP's slot, the playthrough it belongs to (none for the
+/// What a state's name says: Rompagnons's slot, the playthrough it belongs to (none for the
 /// game's own), and when it was written, in ms since 1970 (UTC).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StateName {
@@ -28,7 +28,7 @@ pub fn safe(part: &str) -> String {
         .collect()
 }
 
-/// The name a state of `slot` goes to RomM under. RomP's slots 1 to 5 are the shared 0 to 4.
+/// The name a state of `slot` goes to RomM under. Rompagnons's slots 1 to 5 are the shared 0 to 4.
 pub fn state_name(base: &str, playthrough: Option<&str>, slot: &str, written_ms: i64) -> String {
     let base = safe(base);
     let ms = written_ms.max(0);

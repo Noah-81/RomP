@@ -109,7 +109,7 @@ fn main() -> anyhow::Result<()> {
         }))
         .init();
     tracing::info!(
-        "RomP {} on {} {}",
+        "Rompagnons {} on {} {}",
         env!("CARGO_PKG_VERSION"),
         std::env::consts::OS,
         std::env::consts::ARCH
@@ -127,10 +127,13 @@ fn main() -> anyhow::Result<()> {
     match (args.core, args.rom) {
         (Some(core), Some(rom)) => play::run(core, rom, args.jit, args.vulkan, args.smoke),
         _ => {
-            // Started only now, with this RomP's window, store and background work all gone.
+            // Started only now, with this Rompagnons's window, store and background work all gone.
             if let Some(program) = app::run()? {
                 if let Err(e) = self_update::start(&program) {
-                    tracing::error!("starting the updated RomP at {}: {e}", program.display());
+                    tracing::error!(
+                        "starting the updated Rompagnons at {}: {e}",
+                        program.display()
+                    );
                 }
             }
             Ok(())

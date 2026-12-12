@@ -46,7 +46,7 @@ impl Controller {
             };
             match found {
                 Ok(latest) => {
-                    tracing::info!(version = latest.version, "newest RomP release");
+                    tracing::info!(version = latest.version, "newest Rompagnons release");
                     let state = State {
                         checked_at: now(),
                         latest: Some(latest),
@@ -55,7 +55,7 @@ impl Controller {
                     store.lock().unwrap().set(STATE_KEY, &state.to_json());
                     on_ui(|c| c.show_update());
                 }
-                Err(e) => tracing::warn!("checking for a newer RomP: {e}"),
+                Err(e) => tracing::warn!("checking for a newer Rompagnons: {e}"),
             }
         });
     }
@@ -81,7 +81,7 @@ impl Controller {
         ui.set_update_shown(busy || (offered && !self.update_dismissed.get()));
     }
 
-    /// Downloads the newer RomP, puts it in place and restarts into it, after the person
+    /// Downloads the newer Rompagnons, puts it in place and restarts into it, after the person
     /// chose Update.
     pub(super) fn install_update(&self) {
         let (Some(install), Some(release)) = (
@@ -131,12 +131,15 @@ impl Controller {
         self.update_working.set(false);
         match result {
             Ok(program) => {
-                tracing::info!("updated RomP in place; starting {}", program.display());
+                tracing::info!(
+                    "updated Rompagnons in place; starting {}",
+                    program.display()
+                );
                 self.restart_into.replace(Some(program));
                 let _ = slint::quit_event_loop();
             }
             Err(e) => {
-                tracing::warn!("updating RomP: {e}");
+                tracing::warn!("updating Rompagnons: {e}");
                 self.update_failed
                     .replace(Some(tr::tr!("Couldn't update Rompagnons: {e}", e)));
                 self.show_update();

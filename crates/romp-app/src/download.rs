@@ -20,7 +20,7 @@ pub enum DownloadError {
     NotInLibrary,
 }
 
-/// A game kept in another emulator's own format, which no core RomP runs can read.
+/// A game kept in another emulator's own format, which no core Rompagnons runs can read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Foreign {
     pub ext: String,

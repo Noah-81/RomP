@@ -220,7 +220,7 @@ struct Symbols {
     get_memory_size: unsafe extern "C" fn(c_uint) -> usize,
 }
 
-/// RomP's optional core extension, absent from official cores: a bounded read-only view of
+/// Rompagnons's optional core extension, absent from official cores: a bounded read-only view of
 /// the loaded game's virtual memory, and the loaded title's id. A core without both symbols
 /// simply gets no live tracking, never an error.
 struct RompExt {
@@ -429,13 +429,13 @@ impl Core {
         (self.syms.get_memory_data, self.syms.get_memory_size)
     }
 
-    /// Whether the core exports RomP's memory extension (`romp_read_memory` and
+    /// Whether the core exports Rompagnons's memory extension (`romp_read_memory` and
     /// `romp_title_id`). Official cores don't, and that is not an error.
     pub fn has_romp_extension(&self) -> bool {
         self.romp.is_some()
     }
 
-    /// Reads the loaded game's virtual memory through the core's RomP extension, copying
+    /// Reads the loaded game's virtual memory through the core's Rompagnons extension, copying
     /// into `out`. Must be called on the emulation thread, between two `run` calls; the
     /// core refuses ranges outside the heaps it maps and leaves `out` untouched.
     /// Returns false when the core has no extension or refuses the read.
@@ -456,7 +456,7 @@ impl Core {
         unsafe { (ext.read_memory)(address, out.as_mut_ptr().cast(), out.len() as u32) }
     }
 
-    /// The loaded title's id through the core's RomP extension, 0 when there is none or
+    /// The loaded title's id through the core's Rompagnons extension, 0 when there is none or
     /// the core has no extension. Must be called on the emulation thread, between two
     /// `run` calls.
     pub fn romp_title_id<F: Frontend>(&mut self, frontend: &mut F) -> u64 {
@@ -544,7 +544,7 @@ unsafe fn resolve(lib: &Library) -> Result<Symbols, Error> {
     }
 }
 
-/// RomP's extension symbols, when the core exports both of them. Missing symbols are not
+/// Rompagnons's extension symbols, when the core exports both of them. Missing symbols are not
 /// an error: the official cores don't have them and simply get no live memory tracking.
 unsafe fn resolve_romp(lib: &Library) -> Option<RompExt> {
     unsafe {
@@ -1905,7 +1905,7 @@ mod tests {
         );
     }
 
-    /// Compiles a minimal libretro core with rustc, with or without RomP's extension
+    /// Compiles a minimal libretro core with rustc, with or without Rompagnons's extension
     /// symbols, and returns its library path.
     fn build_stub_core(dir: &std::path::Path, with_romp_ext: bool) -> std::path::PathBuf {
         let ext = if with_romp_ext {
