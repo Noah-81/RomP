@@ -17,6 +17,9 @@ set -euo pipefail
 N=$1
 SHA=$2
 SRC=$3
+# Resolve the source folder to an absolute path now: a relative one would point nowhere after
+# the cd into $WORK below.
+SRC=$(cd "$SRC" && pwd)
 TAG="hucflix-test-$N"
 KEY=~/.config/hucflix-signature/ed25519.pem
 PUB=~/.config/hucflix-signature/ed25519.pub.pem
