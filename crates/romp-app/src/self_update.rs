@@ -239,9 +239,21 @@ pub fn install(install: &Install, downloaded: &Path) -> Result<PathBuf, String> 
             crate::external::extract(archive, &name, &new).map_err(unpack_failed)?;
             let top = only_entry(&new, Path::is_dir)
                 .ok_or_else(|| tr::tr!("The update did not contain Rompagnons"))?;
-            let program = dir.join("romp.exe");
-            if !top.join("romp.exe").is_file() {
+            // The update carries the program under one or both names.
+            let in_zip: Vec<&str> = WINDOWS_EXES
+                .iter()
+                .filter(|exe| top.join(exe).is_file())
+                .copied()
+                .collect();
+            if in_zip.is_empty() {
                 return Err(tr::tr!("The update did not contain Rompagnons"));
+            }
+            // Each name already in the install folder gets the new binary too, so the
+            // shortcuts and updaters of V9 to V11 installs keep working under either name.
+            for exe in WINDOWS_EXES {
+                if !in_zip.contains(&exe) && dir.join(exe).is_file() {
+                    std::fs::copy(top.join(in_zip[0]), top.join(exe)).map_err(|e| e.to_string())?;
+                }
             }
             let moves = std::fs::read_dir(&top)
                 .map_err(|e| e.to_string())?
@@ -251,7 +263,10 @@ pub fn install(install: &Install, downloaded: &Path) -> Result<PathBuf, String> 
                 })
                 .collect::<Result<Vec<_>, String>>()?;
             swap(&moves, &old)?;
-            Ok(program)
+            let running = std::env::current_exe()
+                .ok()
+                .and_then(|exe| exe.file_name().map(|n| n.to_string_lossy().into_owned()));
+            Ok(program_to_start(dir, running.as_deref()))
         }
         Install::AppImage { file } => {
             #[cfg(unix)]
@@ -264,6 +279,28 @@ pub fn install(install: &Install, downloaded: &Path) -> Result<PathBuf, String> 
             Ok(file.clone())
         }
     }
+}
+
+/// The names the Windows program is published under: Rompagnons for new shortcuts,
+/// romp.exe for the ones and the updaters of installs V9 to V11.
+const WINDOWS_EXES: [&str; 2] = ["rompagnons.exe", "romp.exe"];
+
+/// The program to start after the update: the one this Rompagnons runs under when it is
+/// still there, else rompagnons.exe, else romp.exe.
+fn program_to_start(dir: &Path, running: Option<&str>) -> PathBuf {
+    if let Some(name) = running {
+        if WINDOWS_EXES.contains(&name) {
+            let program = dir.join(name);
+            if program.is_file() {
+                return program;
+            }
+        }
+    }
+    WINDOWS_EXES
+        .iter()
+        .map(|exe| dir.join(exe))
+        .find(|program| program.is_file())
+        .unwrap_or_else(|| dir.join(WINDOWS_EXES[1]))
 }
 
 fn only_entry(dir: &Path, wanted: impl Fn(&Path) -> bool) -> Option<PathBuf> {
@@ -925,11 +962,11 @@ mod tests {
         ));
     }
 
-    fn windows_zip(path: &Path, files: &[(&str, &[u8])]) {
+    fn windows_zip(path: &Path, folder: &str, files: &[(&str, &[u8])]) {
         let mut zip = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
         for (name, bytes) in files {
             zip.start_file(
-                format!("RomP-0.31.0-windows-x86_64/{name}"),
+                format!("{folder}/{name}"),
                 zip::write::SimpleFileOptions::default(),
             )
             .unwrap();
@@ -952,6 +989,7 @@ mod tests {
         let downloaded = staged.join("RomP-0.31.0-windows-x86_64.zip");
         windows_zip(
             &downloaded,
+            "Rompagnons-0.31.0-windows-x86_64",
             &[
                 ("romp.exe", b"new"),
                 ("romp-runner.exe", b"runner"),
@@ -967,6 +1005,154 @@ mod tests {
         assert_eq!(
             std::fs::read(dir.path().join("notes.txt")).unwrap(),
             b"mine"
+        );
+    }
+
+    #[test]
+    fn a_windows_zip_with_both_exes_updates_both_names() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("romp.exe"), b"old").unwrap();
+        let install = Install::WindowsFolder {
+            dir: dir.path().to_path_buf(),
+        };
+        let staged = staging(&install).unwrap();
+        let downloaded = staged.join("Rompagnons-nightly-windows-x86_64.zip");
+        windows_zip(
+            &downloaded,
+            "Rompagnons-nightly-windows-x86_64",
+            &[
+                ("rompagnons.exe", b"new"),
+                ("romp.exe", b"new"),
+                ("romp-runner.exe", b"runner"),
+            ],
+        );
+        let program = self::install(&install, &downloaded).unwrap();
+        assert_eq!(
+            std::fs::read(dir.path().join("rompagnons.exe")).unwrap(),
+            b"new"
+        );
+        assert_eq!(std::fs::read(dir.path().join("romp.exe")).unwrap(), b"new");
+        // The test runner's own exe is neither name, so the preferred one is started.
+        assert_eq!(program, dir.path().join("rompagnons.exe"));
+    }
+
+    #[test]
+    fn a_windows_zip_with_one_exe_also_updates_the_other_name_in_the_install() {
+        // A V9 to V11 install runs romp.exe; the new ZIP only carries rompagnons.exe.
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("romp.exe"), b"old").unwrap();
+        let install = Install::WindowsFolder {
+            dir: dir.path().to_path_buf(),
+        };
+        let staged = staging(&install).unwrap();
+        let downloaded = staged.join("Rompagnons-nightly-windows-x86_64.zip");
+        windows_zip(
+            &downloaded,
+            "Rompagnons-nightly-windows-x86_64",
+            &[("rompagnons.exe", b"new")],
+        );
+        self::install(&install, &downloaded).unwrap();
+        assert_eq!(
+            std::fs::read(dir.path().join("rompagnons.exe")).unwrap(),
+            b"new"
+        );
+        assert_eq!(std::fs::read(dir.path().join("romp.exe")).unwrap(), b"new");
+
+        // And the reverse: the install only has rompagnons.exe, the ZIP only romp.exe.
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("rompagnons.exe"), b"old").unwrap();
+        let install = Install::WindowsFolder {
+            dir: dir.path().to_path_buf(),
+        };
+        let staged = staging(&install).unwrap();
+        let downloaded = staged.join("RomP-nightly-windows-x86_64.zip");
+        windows_zip(
+            &downloaded,
+            "RomP-nightly-windows-x86_64",
+            &[("romp.exe", b"new")],
+        );
+        self::install(&install, &downloaded).unwrap();
+        assert_eq!(std::fs::read(dir.path().join("romp.exe")).unwrap(), b"new");
+        assert_eq!(
+            std::fs::read(dir.path().join("rompagnons.exe")).unwrap(),
+            b"new"
+        );
+    }
+
+    #[test]
+    fn a_windows_zip_without_any_exe_is_refused_and_changes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("romp.exe"), b"old").unwrap();
+        let install = Install::WindowsFolder {
+            dir: dir.path().to_path_buf(),
+        };
+        let staged = staging(&install).unwrap();
+        let downloaded = staged.join("Rompagnons-nightly-windows-x86_64.zip");
+        windows_zip(
+            &downloaded,
+            "Rompagnons-nightly-windows-x86_64",
+            &[("README.md", b"docs")],
+        );
+        assert!(self::install(&install, &downloaded).is_err());
+        assert_eq!(std::fs::read(dir.path().join("romp.exe")).unwrap(), b"old");
+        assert!(!dir.path().join("README.md").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_windows_install_leaves_both_exe_names_as_they_were() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("romp.exe"), b"old").unwrap();
+        std::fs::write(dir.path().join("rompagnons.exe"), b"old too").unwrap();
+        let install = Install::WindowsFolder {
+            dir: dir.path().to_path_buf(),
+        };
+        let staged = staging(&install).unwrap();
+        let downloaded = staged.join("Rompagnons-nightly-windows-x86_64.zip");
+        windows_zip(
+            &downloaded,
+            "Rompagnons-nightly-windows-x86_64",
+            &[("rompagnons.exe", b"new"), ("romp.exe", b"new")],
+        );
+        // A read-only install folder makes the very first move fail.
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o555)).unwrap();
+        let result = self::install(&install, &downloaded);
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(result.is_err());
+        assert_eq!(std::fs::read(dir.path().join("romp.exe")).unwrap(), b"old");
+        assert_eq!(
+            std::fs::read(dir.path().join("rompagnons.exe")).unwrap(),
+            b"old too"
+        );
+    }
+
+    #[test]
+    fn the_program_to_start_is_the_running_exe_when_it_is_still_there() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("romp.exe"), b"").unwrap();
+        std::fs::write(dir.path().join("rompagnons.exe"), b"").unwrap();
+        assert_eq!(
+            program_to_start(dir.path(), Some("romp.exe")),
+            dir.path().join("romp.exe")
+        );
+        assert_eq!(
+            program_to_start(dir.path(), Some("rompagnons.exe")),
+            dir.path().join("rompagnons.exe")
+        );
+        // Another program (a test runner, a renamed copy): the preferred name wins.
+        assert_eq!(
+            program_to_start(dir.path(), Some("something-else")),
+            dir.path().join("rompagnons.exe")
+        );
+        assert_eq!(
+            program_to_start(dir.path(), None),
+            dir.path().join("rompagnons.exe")
+        );
+        std::fs::remove_file(dir.path().join("rompagnons.exe")).unwrap();
+        assert_eq!(
+            program_to_start(dir.path(), None),
+            dir.path().join("romp.exe")
         );
     }
 

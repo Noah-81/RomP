@@ -68,12 +68,20 @@ impl Platform {
         }
     }
 
-    /// The Hucflix pre-release asset for this platform. Only Windows and AppImage are published.
-    fn hucflix_asset(self) -> Option<&'static str> {
+    /// The Hucflix pre-release assets for this platform, best name first: Rompagnons-* since
+    /// the rename, RomP-* as published before it, which installs V9 to V11 still look for.
+    /// Only Windows and AppImage are published.
+    fn hucflix_assets(self) -> &'static [&'static str] {
         match self {
-            Self::Windows => Some("RomP-nightly-windows-x86_64.zip"),
-            Self::AppImage => Some("RomP-nightly-x86_64.AppImage"),
-            _ => None,
+            Self::Windows => &[
+                "Rompagnons-nightly-windows-x86_64.zip",
+                "RomP-nightly-windows-x86_64.zip",
+            ],
+            Self::AppImage => &[
+                "Rompagnons-nightly-x86_64.AppImage",
+                "RomP-nightly-x86_64.AppImage",
+            ],
+            _ => &[],
         }
     }
 }
@@ -248,18 +256,23 @@ fn newest_hucflix<'a>(releases: &'a [GitHubRelease], build: u64) -> Option<&'a G
 }
 
 fn hucflix_release(found: &GitHubRelease, platform: Platform) -> Release {
-    let file = platform.hucflix_asset();
-    let asset = file.and_then(|name| found.assets.iter().find(|a| a.name == name));
-    let beside = |suffix: &str| {
-        file.and_then(|name| {
-            found
-                .assets
-                .iter()
-                .find(|a| a.name == format!("{name}{suffix}"))
+    let asset_of = |name: &str| found.assets.iter().find(|a| a.name == name);
+    let beside = |name: &str, suffix: &str| asset_of(&format!("{name}{suffix}"));
+    // The first name with a complete set (file + .sha512 + .sig) wins, so an incomplete
+    // Rompagnons-* asset can't mask a complete RomP-* one. Without any complete set, the
+    // first name with just the file is kept, and `installable` then refuses it.
+    let names = platform.hucflix_assets();
+    let complete = names
+        .iter()
+        .find(|name| {
+            asset_of(name).is_some()
+                && beside(name, ".sha512").is_some()
+                && beside(name, ".sig").is_some()
         })
-    };
-    let checksum = beside(".sha512");
-    let signature = beside(".sig");
+        .or_else(|| names.iter().find(|name| asset_of(name).is_some()));
+    let asset = complete.and_then(|name| asset_of(name));
+    let checksum = complete.and_then(|name| beside(name, ".sha512"));
+    let signature = complete.and_then(|name| beside(name, ".sig"));
     Release {
         version: found.tag_name.clone(),
         page: found.html_url.clone(),
@@ -595,6 +608,30 @@ mod tests {
         "RomP-nightly-x86_64.AppImage.sig",
     ];
 
+    const ROMPAGNONS_FILES: [&str; 6] = [
+        "Rompagnons-nightly-windows-x86_64.zip",
+        "Rompagnons-nightly-windows-x86_64.zip.sha512",
+        "Rompagnons-nightly-windows-x86_64.zip.sig",
+        "Rompagnons-nightly-x86_64.AppImage",
+        "Rompagnons-nightly-x86_64.AppImage.sha512",
+        "Rompagnons-nightly-x86_64.AppImage.sig",
+    ];
+
+    const BOTH_SETS: [&str; 12] = [
+        "Rompagnons-nightly-windows-x86_64.zip",
+        "Rompagnons-nightly-windows-x86_64.zip.sha512",
+        "Rompagnons-nightly-windows-x86_64.zip.sig",
+        "Rompagnons-nightly-x86_64.AppImage",
+        "Rompagnons-nightly-x86_64.AppImage.sha512",
+        "Rompagnons-nightly-x86_64.AppImage.sig",
+        "RomP-nightly-windows-x86_64.zip",
+        "RomP-nightly-windows-x86_64.zip.sha512",
+        "RomP-nightly-windows-x86_64.zip.sig",
+        "RomP-nightly-x86_64.AppImage",
+        "RomP-nightly-x86_64.AppImage.sha512",
+        "RomP-nightly-x86_64.AppImage.sig",
+    ];
+
     #[test]
     fn the_greatest_hucflix_tag_above_the_build_wins() {
         let releases = vec![
@@ -643,6 +680,65 @@ mod tests {
         let image = hucflix_release(&found, Platform::AppImage);
         assert_eq!(image.file.as_deref(), Some("RomP-nightly-x86_64.AppImage"));
         assert!(image.installable());
+    }
+
+    #[test]
+    fn a_hucflix_release_prefers_the_rompagnons_names_when_both_sets_are_complete() {
+        let found = github("hucflix-test-9", &BOTH_SETS);
+        let release = hucflix_release(&found, Platform::Windows);
+        assert_eq!(
+            release.file.as_deref(),
+            Some("Rompagnons-nightly-windows-x86_64.zip")
+        );
+        assert!(release
+            .sha512_url
+            .as_deref()
+            .is_some_and(|u| u.ends_with("/Rompagnons-nightly-windows-x86_64.zip.sha512")));
+        assert!(release
+            .sig_url
+            .as_deref()
+            .is_some_and(|u| u.ends_with("/Rompagnons-nightly-windows-x86_64.zip.sig")));
+        assert!(release.installable());
+        let image = hucflix_release(&found, Platform::AppImage);
+        assert_eq!(
+            image.file.as_deref(),
+            Some("Rompagnons-nightly-x86_64.AppImage")
+        );
+        assert!(image.installable());
+    }
+
+    #[test]
+    fn an_incomplete_rompagnons_set_does_not_mask_a_complete_romp_set() {
+        // Rompagnons-* is there but its .sig is missing; the complete RomP-* set wins.
+        let found = github(
+            "hucflix-test-9",
+            &[
+                "Rompagnons-nightly-windows-x86_64.zip",
+                "Rompagnons-nightly-windows-x86_64.zip.sha512",
+                "RomP-nightly-windows-x86_64.zip",
+                "RomP-nightly-windows-x86_64.zip.sha512",
+                "RomP-nightly-windows-x86_64.zip.sig",
+            ],
+        );
+        let release = hucflix_release(&found, Platform::Windows);
+        assert_eq!(
+            release.file.as_deref(),
+            Some("RomP-nightly-windows-x86_64.zip")
+        );
+        assert!(release.installable());
+    }
+
+    #[test]
+    fn with_no_complete_set_the_first_file_found_is_kept_but_not_installable() {
+        // Only an incomplete Rompagnons-* set: named, downloadable, but refused at install.
+        let found = github("hucflix-test-9", &["Rompagnons-nightly-windows-x86_64.zip"]);
+        let release = hucflix_release(&found, Platform::Windows);
+        assert_eq!(
+            release.file.as_deref(),
+            Some("Rompagnons-nightly-windows-x86_64.zip")
+        );
+        assert!(release.download.is_some());
+        assert!(!release.installable());
     }
 
     #[test]
