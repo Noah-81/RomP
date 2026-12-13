@@ -73,7 +73,6 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "{#PayloadDir}\rompagnons.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#PayloadDir}\romp.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#PayloadDir}\romp-runner.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#PayloadDir}\shaders\*"; DestDir: "{app}\shaders"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#PayloadDir}\README.md"; DestDir: "{app}"; Flags: ignoreversion
