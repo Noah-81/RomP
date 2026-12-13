@@ -31,6 +31,13 @@ APPIMAGE := $(DIST)/Rompagnons-$(RELEASE)-$(ARCH).AppImage
 # For AppImageUpdate and the like: nightlies follow the nightly release, releases the latest one.
 APPIMAGE_CHANNEL := $(if $(filter nightly,$(RELEASE)),nightly,latest)
 APPIMAGE_UPDATE := gh-releases-zsync|Noah-81|Rompagnons|$(APPIMAGE_CHANNEL)|Rompagnons-*-$(ARCH).AppImage.zsync
+# A Hucflix build (HUCFLIX_BUILD set) updates only through the signed updater: the nightly
+# zsync channel would hand out a binary from outside the signed Hucflix channel.
+ifeq ($(HUCFLIX_BUILD),)
+APPIMAGE_UPDATE_ARG := --updateinformation '$(APPIMAGE_UPDATE)'
+else
+APPIMAGE_UPDATE_ARG :=
+endif
 # winit loads these when it starts on X11 and panics without them, and minimal installs
 # don't have libxkbcommon-x11, so the AppImage brings them. None is on AppImage's excludelist.
 LINUX_LIBDIR := /usr/lib/x86_64-linux-gnu
@@ -145,8 +152,12 @@ appimage: build $(APPIMAGETOOL) $(APPIMAGE_RUNTIME)
 	ln -s usr/bin/romp $(APPDIR)/AppRun
 # zsyncmake writes the .zsync file to the current folder.
 	cd $(DIST) && ARCH=$(ARCH) $(abspath $(APPIMAGETOOL)) --runtime-file $(abspath $(APPIMAGE_RUNTIME)) \
-		--updateinformation '$(APPIMAGE_UPDATE)' $(notdir $(APPDIR)) $(notdir $(APPIMAGE))
+		$(APPIMAGE_UPDATE_ARG) $(notdir $(APPDIR)) $(notdir $(APPIMAGE))
+ifeq ($(HUCFLIX_BUILD),)
 	test -f $(APPIMAGE).zsync
+else
+	test ! -f $(APPIMAGE).zsync
+endif
 	rm -rf $(APPDIR)
 	$(call checksum,$(APPIMAGE))
 
