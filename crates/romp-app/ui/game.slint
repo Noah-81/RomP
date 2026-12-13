@@ -11,6 +11,7 @@ export struct NuzlockeMember {
     sprite: image,
     name: string,
     level: int,
+    over-level-cap: bool,
     ability: string,
     hp: int,
     hp-max: int,
@@ -71,7 +72,8 @@ component NuzlockeCard inherits Rectangle {
     property <bool> compact: root.height < 62px;
     border-radius: 6px;
     border-width: 1px;
-    border-color: root.member.knocked-out || root.member.to-remove ? Theme.danger : Theme.border-subtle;
+    border-color: root.member.knocked-out || root.member.to-remove ? Theme.danger :
+        root.member.over-level-cap ? Theme.warning : Theme.border-subtle;
     background: Theme.surface-raised;
     clip: true;
 
@@ -99,7 +101,7 @@ component NuzlockeCard inherits Rectangle {
                     + (root.member.level > 0 && root.member.ability != "" ? " · " : "")
                     + root.member.ability;
                 font-size: root.compact ? 9px : 10px;
-                color: Theme.text-secondary;
+                color: root.member.over-level-cap ? Theme.warning : Theme.text-secondary;
                 overflow: elide;
             }
             Text {
@@ -134,11 +136,13 @@ component NuzlockePanel inherits Rectangle {
     /// The tracking state line, empty when there is nothing to say; `status-kind` is
     /// 1 live, 2 from the save, 3 interrupted, for its color.
     in property <string> status;
+    in property <string> cap;
     in property <int> status-kind;
     in property <bool> unverified;
     in property <NuzlockeEncounterRow> encounter;
     in property <bool> demarre;
     callback start-nuzlocke();
+    property <length> header-height: root.cap == "" ? 22px : 40px;
     property <length> encounter-height: root.encounter.name == "" ? 0px : 54px;
     property <bool> can-start: !root.demarre && root.team.length > 0;
     property <length> start-height: root.can-start ? 30px : 0px;
@@ -154,6 +158,17 @@ component NuzlockePanel inherits Rectangle {
         overflow: elide;
         text: root.status;
     }
+    if root.cap != "": Text {
+        y: 22px;
+        width: parent.width;
+        height: 18px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        color: Theme.text-strong;
+        font-size: 11px;
+        overflow: elide;
+        text: root.cap;
+    }
     if root.unverified: Text {
         y: parent.height - 16px;
         width: parent.width;
@@ -166,7 +181,7 @@ component NuzlockePanel inherits Rectangle {
     }
     if root.encounter-height > 0px: NuzlockeEncounterCard {
         x: 6px;
-        y: 22px;
+        y: root.header-height;
         width: max(0px, parent.width - 12px);
         height: parent.encounter-height - 4px;
         encounter: root.encounter;
@@ -174,9 +189,9 @@ component NuzlockePanel inherits Rectangle {
     for member[i] in root.team: NuzlockeCard {
         member: member;
         width: max(0px, (parent.width - 16px) / 2);
-        height: min(70px, max(0px, (parent.height - 22px - parent.encounter-height - parent.start-height) / parent.team-rows - 4px));
+        height: min(70px, max(0px, (parent.height - parent.header-height - parent.encounter-height - parent.start-height) / parent.team-rows - 4px));
         x: 6px + mod(i, 2) * (self.width + 4px);
-        y: 22px + parent.encounter-height + floor(i / 2) * (self.height + 4px);
+        y: parent.header-height + parent.encounter-height + floor(i / 2) * (self.height + 4px);
     }
     if root.can-start: start-button := Rectangle {
         // Pointer only: the panel is declared above the game's TouchArea, so the click
@@ -751,6 +766,8 @@ export component GameWindow inherits Window {
     in property <image> frame;
     in property <[NuzlockeMember]> nuzlocke-team;
     in property <string> nuzlocke-status;
+    in property <string> nuzlocke-cap;
+    in property <bool> nuzlocke-gba;
     in property <int> nuzlocke-status-kind;
     in property <bool> nuzlocke-unverified;
     in property <NuzlockeEncounterRow> nuzlocke-encounter;
@@ -896,6 +913,7 @@ export component GameWindow inherits Window {
             height: frame.height / 2;
             team: root.nuzlocke-team;
             status: root.nuzlocke-status;
+            cap: root.nuzlocke-cap;
             status-kind: root.nuzlocke-status-kind;
             unverified: root.nuzlocke-unverified;
             encounter: root.nuzlocke-encounter;
@@ -914,6 +932,26 @@ export component GameWindow inherits Window {
             clip: true;
             team: root.nuzlocke-team;
             status: root.nuzlocke-status;
+            cap: root.nuzlocke-cap;
+            status-kind: root.nuzlocke-status-kind;
+            unverified: root.nuzlocke-unverified;
+            encounter: root.nuzlocke-encounter;
+            demarre: root.nuzlocke-demarre;
+            start-nuzlocke => { root.start-nuzlocke(); }
+        }
+
+        if root.nuzlocke-gba && !root.menu-open && root.nuzlocke-cap != ""
+            && root.nuzlocke-team.length > 0: NuzlockePanel {
+            x: parent.width - self.width - 6px;
+            y: max(6px, frame.y);
+            width: min(250px, parent.width * 0.42);
+            height: min(290px, max(0px, parent.height - self.y - 6px));
+            clip: true;
+            border-radius: 6px;
+            background: Theme.scrim-strong;
+            team: root.nuzlocke-team;
+            status: root.nuzlocke-status;
+            cap: root.nuzlocke-cap;
             status-kind: root.nuzlocke-status-kind;
             unverified: root.nuzlocke-unverified;
             encounter: root.nuzlocke-encounter;

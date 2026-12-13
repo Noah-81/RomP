@@ -1636,3 +1636,6 @@ msgstr "Horde"
 #: crates/romp-app/src/self_update.rs
 msgid "The update's signature is missing or invalid"
 msgstr "La signature de la mise à jour est absente ou invalide"
+
+msgid "Level cap: Lv. {level} ({boss})"
+msgstr "Plafond : niv. {level} ({boss})"

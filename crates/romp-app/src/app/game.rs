@@ -1622,7 +1622,7 @@ impl Controller {
                 if matches!(core.id, "melondsds" | "azahar")
                     || (core.id == "mgba" && detail.platform_slug == "gba")
                 {
-                    self.watch_nuzlocke(detail.id, &running);
+                    self.watch_nuzlocke(detail.id, &running, core.id == "mgba");
                 }
                 *self.running.borrow_mut() = Some(running);
                 *self.game_mappings.borrow_mut() =

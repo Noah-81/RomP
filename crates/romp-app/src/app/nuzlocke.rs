@@ -30,6 +30,7 @@ struct Panel {
     sprites: String,
     equipe: Vec<Pokemon>,
     rencontre: Option<Encounter>,
+    plafond: Option<LevelCap>,
     #[serde(default)]
     direct: bool,
     /// Absent means the Atelier did not say; `false` marks an unverified team.
@@ -38,6 +39,24 @@ struct Panel {
     /// Absent on an older server, where the run is then considered started.
     #[serde(default = "started_by_default")]
     demarre: bool,
+}
+
+#[derive(Deserialize)]
+struct LevelCap {
+    champion: String,
+    niveau: i32,
+}
+
+fn exceeds_cap(level: Option<i32>, cap: Option<i32>) -> bool {
+    level.zip(cap).is_some_and(|(level, cap)| level > cap)
+}
+
+fn cap_text(cap: &LevelCap) -> String {
+    tr!(
+        "Level cap: Lv. {level} ({boss})",
+        level = cap.niveau,
+        boss = cap.champion
+    )
 }
 
 #[derive(Deserialize)]
@@ -230,7 +249,7 @@ impl SpriteCache {
 }
 
 impl Controller {
-    pub(super) fn watch_nuzlocke(&self, rom_id: i64, running: &RunningGame) {
+    pub(super) fn watch_nuzlocke(&self, rom_id: i64, running: &RunningGame, gba: bool) {
         if self.offline.get() {
             return;
         }
@@ -324,6 +343,7 @@ impl Controller {
         let start_state = soul_tx.subscribe();
         let rt = self.shared.rt.handle().clone();
         if let Some(window) = window.upgrade() {
+            window.set_nuzlocke_gba(gba);
             window.on_start_nuzlocke(move || {
                 let path = format!("/echanges/api/nuzlocke/{rom_id}/demarrer");
                 let client = start_client.clone();
@@ -559,6 +579,9 @@ async fn show_panel(
     };
     let unverified = panel.as_ref().is_some_and(|p| p.verifie == Some(false));
     let demarre = panel.as_ref().is_some_and(|p| p.demarre) || soul.demarre;
+    let cap = panel.as_ref().and_then(|p| p.plafond.as_ref());
+    let cap_level = cap.map(|cap| cap.niveau);
+    let cap_label = cap.map(cap_text).unwrap_or_default();
     let team = if let Some(mut panel) = panel {
         panel.equipe.truncate(6);
         sprites.load(http, &panel.sprites, &panel.equipe).await;
@@ -588,6 +611,7 @@ async fn show_panel(
                     }
                     .into(),
                     level: pokemon.niveau.unwrap_or(0),
+                    over_level_cap: exceeds_cap(pokemon.niveau, cap_level),
                     ability: pokemon.talent.unwrap_or_default().into(),
                     hp: pokemon.pv.unwrap_or(-1),
                     hp_max: pokemon.pv_max.unwrap_or(0),
@@ -595,6 +619,7 @@ async fn show_panel(
                     to_remove: soul.pids.contains(&pokemon.pid),
                 })
                 .collect();
+            window.set_nuzlocke_cap(cap_label.into());
             window.set_nuzlocke_team(ModelRc::from(Rc::new(VecModel::from(members))));
         }
         window.set_nuzlocke_status(status.into());
@@ -629,6 +654,28 @@ async fn sprite(http: &reqwest::Client, url: String) -> Option<SharedPixelBuffer
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_known_level_above_the_cap_is_flagged() {
+        assert!(exceeds_cap(Some(16), Some(15)));
+        assert!(!exceeds_cap(Some(15), Some(15)));
+        assert!(!exceeds_cap(Some(14), Some(15)));
+        assert!(!exceeds_cap(None, Some(15)));
+        assert!(!exceeds_cap(Some(16), None));
+    }
+
+    #[test]
+    fn the_optional_cap_from_the_atelier_formats_as_a_label() {
+        let mut data = serde_json::json!({"sprites": "generation-iii/emerald", "equipe": []});
+        let panel: Panel = serde_json::from_value(data.clone()).unwrap();
+        assert!(panel.plafond.is_none());
+        data["plafond"] = serde_json::json!({"niveau": 15, "champion": "Roxanne"});
+        let panel: Panel = serde_json::from_value(data).unwrap();
+        assert_eq!(
+            cap_text(&panel.plafond.unwrap()),
+            "Level cap: Lv. 15 (Roxanne)"
+        );
+    }
 
     fn entry(pid: u32, partenaire: &str) -> SoulLinkEntry {
         SoulLinkEntry {
