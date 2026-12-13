@@ -203,7 +203,7 @@ dist-windows: build
 	cp -R crates/romp-app/shaders $(DIST)/$(WINDOWS_NAME)/
 	cd $(DIST) && 7z a -bso0 $(WINDOWS_NAME).zip $(WINDOWS_NAME)
 	# The installer is built from the same staged folder as the zip.
-	$(ISCC) "/DAppVersion=$(CARGO_VERSION)" "/DPayloadDir=$(WIN_CWD)/$(DIST)/$(WINDOWS_NAME)" \
+	MSYS2_ARG_CONV_EXCL="*" $(ISCC) "/DAppVersion=$(CARGO_VERSION)" "/DPayloadDir=$(WIN_CWD)/$(DIST)/$(WINDOWS_NAME)" \
 		"/DSetupOutputDir=$(WIN_CWD)/$(DIST)" "/DIconFile=$(WIN_CWD)/crates/romp-app/assets/icon.ico" \
 		"/DLicenseFile=$(WIN_CWD)/LICENSE" "/DNoticeFile=$(WIN_CWD)/NOTICE" packaging/windows/rompagnons.iss
 	rm -rf $(DIST)/$(WINDOWS_NAME)
