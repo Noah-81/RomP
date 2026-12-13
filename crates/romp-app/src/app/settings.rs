@@ -996,7 +996,7 @@ impl Controller {
                 Ok(()) => tr!("Copied. Paste it into your bug report."),
                 Err(e) => {
                     tracing::warn!("copying the log: {e}");
-                    tr!("The log couldn’t be copied. Use Show log and attach romp.log instead.")
+                    tr!("The log couldn’t be copied. Use Show log and attach the Rompagnons log (romp.log) instead.")
                 }
             },
         };

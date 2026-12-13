@@ -495,8 +495,8 @@ msgid "Copied. Paste it into your bug report."
 msgstr "Copiado. Pégalo en tu informe de error."
 
 #: crates/romp-app/src/app/settings.rs
-msgid "The log couldn’t be copied. Use Show log and attach romp.log instead."
-msgstr "No se pudo copiar el registro. Usa Mostrar registro y adjunta romp.log en su lugar."
+msgid "The log couldn’t be copied. Use Show log and attach the Rompagnons log (romp.log) instead."
+msgstr "No se pudo copiar el registro. Usa Mostrar registro y adjunta el registro de Rompagnons (romp.log) en su lugar."
 
 #: crates/romp-app/src/slots.rs
 msgid "Where you left off"

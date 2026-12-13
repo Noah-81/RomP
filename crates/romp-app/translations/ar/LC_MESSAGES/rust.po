@@ -507,8 +507,8 @@ msgid "Copied. Paste it into your bug report."
 msgstr "تم النسخ. الصقه في تقرير الخطأ."
 
 #: crates/romp-app/src/app/settings.rs
-msgid "The log couldn’t be copied. Use Show log and attach romp.log instead."
-msgstr "تعذر نسخ السجل. استخدم إظهار السجل وأرفق romp.log بدلاً من ذلك."
+msgid "The log couldn’t be copied. Use Show log and attach the Rompagnons log (romp.log) instead."
+msgstr "تعذر نسخ السجل. استخدم إظهار السجل وأرفق سجل Rompagnons (romp.log) بدلاً من ذلك."
 
 #: crates/romp-app/src/slots.rs
 msgid "Where you left off"
