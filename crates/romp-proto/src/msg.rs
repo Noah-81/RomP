@@ -64,6 +64,12 @@ pub enum AppMsg {
         body: Vec<u8>,
     },
     WatchNuzlocke(NuzlockeLayouts),
+    /// Changes a core option while the game runs. The runner applies it through the usual
+    /// libretro variable update, so the core re-reads it on its next frame; no restart.
+    SetOption {
+        key: String,
+        value: String,
+    },
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

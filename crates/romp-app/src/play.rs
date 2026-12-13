@@ -5,7 +5,7 @@ use crate::mapping::{Hotkey, Mappings};
 use crate::paths;
 use crate::players::{Assignments, KEYBOARD};
 use crate::ports;
-use crate::prefs::Preferences;
+use crate::prefs::{Preferences, FAST_FORWARD_SPEEDS};
 use crate::restore::{Observed, Placement};
 use crate::session::{Session, SessionConfig, SessionEvent};
 use crate::GameWindow;
@@ -81,6 +81,7 @@ pub struct GameOptions {
     pub port_devices: Vec<(u8, u32)>,
     pub save_ports: SavePorts,
     pub volume_changed: VolumeChanged,
+    pub fast_forward_changed: Box<dyn Fn(u8)>,
     pub popups_changed: PopupsChanged,
     pub placements: Vec<Option<Placement>>,
     pub save_placement: SavePlacement,
@@ -224,6 +225,7 @@ pub fn run(
             port_devices: Vec::new(),
             save_ports: Box::new(|_| {}),
             volume_changed: Box::new(|_| {}),
+            fast_forward_changed: Box::new(|_| {}),
             popups_changed: Box::new(|_, _| {}),
             placements: Vec::new(),
             save_placement: Box::new(|_, _| {}),
@@ -282,7 +284,8 @@ struct Game {
     controls: RefCell<Controls>,
     paused: Cell<bool>,
     fast_forward: Cell<bool>,
-    fast_forward_speed: Cell<u8>,
+    fast_forward_index: Cell<u8>,
+    fast_forward_changed: Box<dyn Fn(u8)>,
     menu_open: Cell<bool>,
     focus_paused: Cell<bool>,
     pause_unfocused: Cell<bool>,
@@ -330,6 +333,9 @@ struct Game {
     achievement_list: RefCell<Vec<romp_proto::msg::AchievementInfo>>,
     hardcore: Cell<bool>,
     states: bool,
+    /// The internal resolution factor the core currently renders at, Azahar only.
+    resolution: Cell<u8>,
+    resolution_supported: bool,
     states_dir: PathBuf,
     slots_open: Cell<bool>,
     slots_focus: Cell<u8>,
@@ -346,13 +352,20 @@ const MENU_RESTART: i32 = 2;
 const MENU_SAVE_STATES: i32 = 3;
 const MENU_LOOK: i32 = 4;
 const MENU_VOLUME: i32 = 5;
-const MENU_FULLSCREEN: i32 = 6;
-const MENU_SCREENSHOT: i32 = 7;
-const MENU_ACHIEVEMENTS: i32 = 8;
-const MENU_CONTROLLERS: i32 = 9;
-const MENU_PORTS_START: i32 = 10;
+const MENU_FAST_FORWARD: i32 = 6;
+const MENU_FULLSCREEN: i32 = 7;
+const MENU_SCREENSHOT: i32 = 8;
+const MENU_ACHIEVEMENTS: i32 = 9;
+const MENU_CONTROLLERS: i32 = 10;
+const MENU_PORTS_START: i32 = 11;
 const ACHIEVEMENT_ROW: f32 = 52.0;
 const VOLUME_STEP: i32 = 10;
+/// The internal resolution the pause menu can switch between at runtime, Azahar only.
+const RESOLUTION_MIN: u8 = 1;
+const RESOLUTION_MAX: u8 = 5;
+/// The core whose internal resolution changes at runtime in the pause menu prototype.
+const RESOLUTION_CORE: &str = "azahar_libretro";
+const RESOLUTION_OPTION: &str = "citra_resolution_factor";
 /// How often, in frames, the small picture kept for the automatic save is refreshed.
 const THUMBNAIL_EVERY: u32 = 120;
 
@@ -469,6 +482,23 @@ fn stepped_volume(volume: u8, delta: i32) -> u8 {
         volume - VOLUME_STEP
     };
     stepped.clamp(0, 100) as u8
+}
+
+/// The resolution factor after a step in the pause menu, clamped to the prototype's 1x to 5x.
+fn stepped_resolution(current: u8, step: i32) -> u8 {
+    i32::from(current)
+        .saturating_add(step)
+        .clamp(i32::from(RESOLUTION_MIN), i32::from(RESOLUTION_MAX)) as u8
+}
+
+/// The internal resolution the game was launched with, from the saved core options.
+fn launched_resolution(options: &[(String, String)]) -> u8 {
+    options
+        .iter()
+        .find(|(key, _)| key == RESOLUTION_OPTION)
+        .and_then(|(_, value)| value.parse::<u8>().ok())
+        .unwrap_or(RESOLUTION_MIN)
+        .clamp(RESOLUTION_MIN, RESOLUTION_MAX)
 }
 
 impl Game {
@@ -591,7 +621,7 @@ impl Game {
 
     fn set_fast_forward(&self, on: bool) {
         self.fast_forward.set(on);
-        let speed = self.fast_forward_speed.get();
+        let speed = FAST_FORWARD_SPEEDS[usize::from(self.fast_forward_index.get())];
         self.send(&AppMsg::FastForward(if on { speed } else { 0 }));
         let text = match (on, speed) {
             (false, _) => tr!("Normal speed"),
@@ -1082,7 +1112,11 @@ impl Game {
 
     fn menu_items(&self) -> i32 {
         let ports = self.pickable_ports().len();
-        MENU_PORTS_START + ports as i32 + i32::from(self.disc_row().is_some()) + 1
+        MENU_PORTS_START
+            + ports as i32
+            + i32::from(self.disc_row().is_some())
+            + i32::from(self.resolution_row().is_some())
+            + 1
     }
 
     fn disc_row(&self) -> Option<i32> {
@@ -1204,6 +1238,9 @@ impl Game {
         if Some(item) == self.disc_row() {
             return self.step_disc(1);
         }
+        if Some(item) == self.resolution_row() {
+            return self.step_resolution(1);
+        }
         if item == self.menu_items() - 1 {
             return (self.finish)();
         }
@@ -1214,6 +1251,7 @@ impl Game {
             MENU_SAVE_STATES => self.open_slots(),
             MENU_LOOK => self.open_look(),
             MENU_VOLUME => self.step_volume(1),
+            MENU_FAST_FORWARD => self.step_fast_forward(1),
             MENU_FULLSCREEN => self.toggle_fullscreen(),
             MENU_SCREENSHOT => self.screenshot_wanted.set(true),
             MENU_ACHIEVEMENTS => self.open_achievements(),
@@ -1235,6 +1273,58 @@ impl Game {
             window.set_volume(i32::from(volume));
         }
         (self.volume_changed)(volume);
+    }
+
+    fn step_fast_forward(&self, delta: i32) {
+        let current = i32::from(self.fast_forward_index.get());
+        let index = current
+            .saturating_add(delta)
+            .clamp(0, FAST_FORWARD_SPEEDS.len() as i32 - 1);
+        if index != current {
+            self.apply_fast_forward(index as u8);
+            (self.fast_forward_changed)(index as u8);
+        }
+    }
+
+    fn apply_fast_forward(&self, index: u8) {
+        self.fast_forward_index.set(index);
+        let speed = FAST_FORWARD_SPEEDS[usize::from(index)];
+        self.primary().set_fast_forward_speed(i32::from(speed));
+        self.primary()
+            .set_fast_forward_unlimited(speed == FAST_FORWARD_UNLIMITED);
+        if self.fast_forward.get() {
+            self.send(&AppMsg::FastForward(speed));
+        }
+    }
+
+    /// The menu row of the resolution stepper, after the ports and the disc row, when the core
+    /// supports changing it at runtime.
+    fn resolution_row(&self) -> Option<i32> {
+        self.resolution_supported.then(|| {
+            MENU_PORTS_START
+                + self.pickable_ports().len() as i32
+                + i32::from(self.disc_row().is_some())
+        })
+    }
+
+    /// Changes the internal resolution while the game runs: the runner marks the libretro
+    /// variable dirty and the core applies it on its next frame, without restarting the game.
+    fn step_resolution(&self, step: i32) {
+        if !self.resolution_supported {
+            return;
+        }
+        let next = stepped_resolution(self.resolution.get(), step);
+        if next == self.resolution.get() {
+            return;
+        }
+        self.resolution.set(next);
+        self.send(&AppMsg::SetOption {
+            key: RESOLUTION_OPTION.into(),
+            value: next.to_string(),
+        });
+        for window in &self.windows {
+            window.set_resolution(i32::from(next));
+        }
     }
 
     fn menu_button(&self, button: u32) {
@@ -1296,8 +1386,12 @@ impl Game {
                     self.cycle_port(port, step);
                 } else if Some(focus) == self.disc_row() {
                     self.step_disc(step);
+                } else if Some(focus) == self.resolution_row() {
+                    self.step_resolution(step);
                 } else if focus == MENU_VOLUME {
                     self.step_volume(step);
+                } else if focus == MENU_FAST_FORWARD {
+                    self.step_fast_forward(step);
                 }
             }
             input::A | input::START => self.activate(focus.max(0)),
@@ -1428,10 +1522,7 @@ impl Game {
         self.popups.set(prefs.achievement_popups);
         self.corner.set(prefs.achievement_corner);
         self.apply_popups();
-        self.fast_forward_speed.set(prefs.fast_forward_speed());
-        if self.fast_forward.get() {
-            self.send(&AppMsg::FastForward(prefs.fast_forward_speed()));
-        }
+        self.apply_fast_forward(prefs.fast_forward);
         self.volume.set(prefs.volume);
         for window in &self.windows {
             window.set_volume(i32::from(prefs.volume));
@@ -1450,6 +1541,11 @@ pub fn launch(
 ) -> anyhow::Result<RunningGame> {
     let hardcore = opts.achievements.as_ref().is_some_and(|a| a.hardcore);
     let tracks_achievements = opts.achievements.is_some();
+    // The pause menu's resolution stepper exists only for the core that applies it at runtime;
+    // the launched value comes from the saved core options, so it shows what the game runs at.
+    let resolution_supported =
+        opts.core.file_stem().and_then(|s| s.to_str()) == Some(RESOLUTION_CORE);
+    let resolution = launched_resolution(&opts.options);
     let cfg = SessionConfig {
         title: opts.title.clone(),
         runner: paths::runner_exe()?,
@@ -1502,6 +1598,8 @@ pub fn launch(
             .global::<crate::Palette>()
             .set_color_scheme(opts.prefs.color_scheme());
         window.set_volume(i32::from(opts.prefs.volume));
+        window.set_resolution_supported(resolution_supported);
+        window.set_resolution(i32::from(resolution));
     }
 
     let finished = Rc::new(Cell::new(false));
@@ -1540,7 +1638,8 @@ pub fn launch(
             controls: RefCell::new(Controls::default()),
             paused: Cell::new(false),
             fast_forward: Cell::new(false),
-            fast_forward_speed: Cell::new(opts.prefs.fast_forward_speed()),
+            fast_forward_index: Cell::new(opts.prefs.fast_forward),
+            fast_forward_changed: opts.fast_forward_changed,
             menu_open: Cell::new(false),
             focus_paused: Cell::new(false),
             pause_unfocused: Cell::new(opts.prefs.pause_unfocused),
@@ -1588,6 +1687,8 @@ pub fn launch(
             achievement_list: RefCell::default(),
             hardcore: Cell::new(hardcore),
             states,
+            resolution: Cell::new(resolution),
+            resolution_supported,
             states_dir: opts.states_dir.clone(),
             slots_open: Cell::new(false),
             slots_focus: Cell::new(1),
@@ -1919,6 +2020,7 @@ pub fn launch(
         }
     }
     let ui = game.primary();
+    game.apply_fast_forward(opts.prefs.fast_forward);
     ui.show()?;
     crate::scale::track(ui);
     if opts.prefs.fullscreen {
@@ -2113,9 +2215,17 @@ fn wire(window: &GameWindow, game: &Rc<Game>) {
         let with = with.clone();
         move || with(&|g| g.restart())
     });
+    window.on_step_fast_forward({
+        let with = with.clone();
+        move |delta| with(&|g| g.step_fast_forward(delta))
+    });
     window.on_step_volume({
         let with = with.clone();
         move |delta| with(&|g| g.step_volume(delta))
+    });
+    window.on_step_resolution({
+        let with = with.clone();
+        move |delta| with(&|g| g.step_resolution(delta))
     });
     window.on_toggle_fullscreen({
         let with = with.clone();
@@ -2451,6 +2561,15 @@ mod tests {
         );
         assert_eq!(menu_move(items - 1, input::DOWN, items), Some(items - 1));
         assert_eq!(menu_move(MENU_VOLUME, input::LEFT, items), None);
+        assert_eq!(
+            menu_move(MENU_VOLUME, input::DOWN, items),
+            Some(MENU_FAST_FORWARD)
+        );
+        assert_eq!(
+            menu_move(MENU_FAST_FORWARD, input::DOWN, items),
+            Some(MENU_FULLSCREEN)
+        );
+        assert_eq!(menu_move(MENU_FAST_FORWARD, input::LEFT, items), None);
     }
 
     #[test]
@@ -2496,5 +2615,44 @@ mod tests {
         assert_eq!(stepped_volume(5, -1), 0);
         assert_eq!(stepped_volume(73, 1), 80, "lands on the next step");
         assert_eq!(stepped_volume(73, -1), 70);
+    }
+
+    #[test]
+    fn resolution_steps_between_native_and_five_times_native() {
+        let mut factor = 1;
+        for expected in [2, 3, 4, 5, 5] {
+            factor = stepped_resolution(factor, 1);
+            assert_eq!(factor, expected);
+        }
+        for expected in [4, 3, 2, 1, 1] {
+            factor = stepped_resolution(factor, -1);
+            assert_eq!(factor, expected);
+        }
+        assert_eq!(stepped_resolution(3, 99), 5, "a big step clamps at 5x");
+        assert_eq!(stepped_resolution(3, -99), 1, "a big step clamps at 1x");
+    }
+
+    #[test]
+    fn the_launched_resolution_comes_from_the_saved_options() {
+        let options = vec![
+            ("citra_use_hw_shader".to_string(), "enabled".to_string()),
+            ("citra_resolution_factor".to_string(), "4".to_string()),
+        ];
+        assert_eq!(launched_resolution(&options), 4);
+        assert_eq!(
+            launched_resolution(&[]),
+            1,
+            "no saved option means native 1x"
+        );
+        assert_eq!(
+            launched_resolution(&[("citra_resolution_factor".into(), "wide".into())]),
+            1,
+            "an unparsable saved value falls back to 1x"
+        );
+        assert_eq!(
+            launched_resolution(&[("citra_resolution_factor".into(), "99".into())]),
+            5,
+            "clamped to the stepper's range"
+        );
     }
 }

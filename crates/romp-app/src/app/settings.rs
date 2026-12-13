@@ -233,6 +233,22 @@ impl Controller {
         }
     }
 
+    pub(super) fn set_game_fast_forward(&self, fast_forward: u8) {
+        let prefs = Preferences {
+            fast_forward,
+            ..self.prefs.get()
+        };
+        self.prefs.set(prefs);
+        self.shared
+            .store
+            .lock()
+            .unwrap()
+            .set("prefs", &prefs.to_json());
+        if let Some(ui) = self.ui() {
+            ui.set_pref_fast_forward(i32::from(fast_forward));
+        }
+    }
+
     pub(super) fn settings_section_changed(&self, section: i32) {
         let watching = section == SECTION_PLAYERS;
         if watching {
