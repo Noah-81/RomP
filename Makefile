@@ -132,7 +132,9 @@ dist-macos: app
 	$(zip_app)
 
 appimage: build $(APPIMAGETOOL) $(APPIMAGE_RUNTIME)
-	rm -rf $(APPDIR) $(APPIMAGE)
+	# Also drop a .zsync left by a generic nightly built in the same folder: it would fail the
+	# Hucflix check below, which requires its absence.
+	rm -rf $(APPDIR) $(APPIMAGE) $(APPIMAGE).zsync
 	mkdir -p $(APPDIR)/usr/bin $(APPDIR)/usr/lib $(APPDIR)/usr/share/applications $(APPDIR)/usr/share/metainfo $(APPDIR)/usr/share/icons/hicolor/256x256/apps
 	cp $(BIN)/romp $(BIN)/romp-runner $(APPDIR)/usr/bin/
 	cp -R crates/romp-app/shaders $(APPDIR)/usr/bin/
