@@ -1759,3 +1759,6 @@ msgstr ""
 #: crates/romp-app/src/self_update.rs
 msgid "The update's signature is missing or invalid"
 msgstr ""
+
+msgid "Level cap: Lv. {level} ({boss})"
+msgstr ""
