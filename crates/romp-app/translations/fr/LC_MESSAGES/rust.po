@@ -1138,6 +1138,118 @@ msgstr "Version"
 msgid "Size"
 msgstr "Taille"
 
+#: crates/romp-app/src/diagnostic.rs
+msgid "Rompagnons diagnostic"
+msgstr "Diagnostic de Rompagnons"
+
+#: crates/romp-app/src/diagnostic.rs
+msgid "Version: {0}"
+msgstr "Version : {0}"
+
+#: crates/romp-app/src/diagnostic.rs
+msgid "System: {0}"
+msgstr "Système : {0}"
+
+#: crates/romp-app/src/diagnostic.rs
+msgid "Installed cores:"
+msgstr "Cœurs installés :"
+
+#: crates/romp-app/src/diagnostic.rs
+msgid "  none"
+msgstr "  aucun"
+
+#: crates/romp-app/src/diagnostic.rs
+msgid "Vulkan available"
+msgstr "Vulkan disponible"
+
+#: crates/romp-app/src/diagnostic.rs
+msgid "Vulkan unavailable, OpenGL everywhere"
+msgstr "Vulkan indisponible, OpenGL partout"
+
+#: crates/romp-app/src/diagnostic.rs
+msgid "Graphics: {0}"
+msgstr "Graphisme : {0}"
+
+#: crates/romp-app/src/diagnostic.rs
+msgid "Vulkan"
+msgstr "Vulkan"
+
+#: crates/romp-app/src/diagnostic.rs
+msgid "OpenGL"
+msgstr "OpenGL"
+
+#: crates/romp-app/src/diagnostic.rs
+msgid "Graphics choice: {0}"
+msgstr "Choix graphique : {0}"
+
+#: crates/romp-app/src/diagnostic.rs
+msgid "OpenGL fallback: none"
+msgstr "Repli OpenGL : aucun"
+
+#: crates/romp-app/src/diagnostic.rs
+msgid "OpenGL fallback: a game will be retried on OpenGL"
+msgstr "Repli OpenGL : un jeu sera relancé en OpenGL"
+
+#: crates/romp-app/src/diagnostic.rs
+msgid "OpenGL fallback: trying {0} now"
+msgstr "Repli OpenGL : essai en cours sur {0}"
+
+#: crates/romp-app/src/diagnostic.rs
+msgid "Fast forward: unlimited"
+msgstr "Avance rapide : illimitée"
+
+#: crates/romp-app/src/diagnostic.rs
+msgid "Fast forward: x{0}"
+msgstr "Avance rapide : x{0}"
+
+#: crates/romp-app/src/diagnostic.rs
+msgid "RomM: not signed in"
+msgstr "RomM : non connecté"
+
+#: crates/romp-app/src/diagnostic.rs
+msgid "RomM: server unreachable"
+msgstr "RomM : serveur injoignable"
+
+#: crates/romp-app/src/diagnostic.rs
+msgid "RomM: reachable"
+msgstr "RomM : joignable"
+
+#: crates/romp-app/src/diagnostic.rs
+msgid "Last save sync: {0}"
+msgstr "Dernière synchro des sauvegardes : {0}"
+
+#: crates/romp-app/src/diagnostic.rs
+msgid "Last save sync: never"
+msgstr "Dernière synchro des sauvegardes : jamais"
+
+#: crates/romp-app/src/diagnostic.rs
+msgid "Last save sync error: {0}"
+msgstr "Dernière erreur de synchro : {0}"
+
+#: crates/romp-app/src/diagnostic.rs
+msgid "Last save sync error: none"
+msgstr "Dernière erreur de synchro : aucune"
+
+#: crates/romp-app/src/diagnostic.rs
+msgid "Nuzlocke tracking: none running"
+msgstr "Suivi Nuzlocke : aucun en cours"
+
+#: crates/romp-app/src/diagnostic.rs
+msgid "Nuzlocke tracking: running, nothing sent yet"
+msgstr "Suivi Nuzlocke : en cours, rien d'envoyé"
+
+#: crates/romp-app/src/diagnostic.rs
+msgid "Nuzlocke tracking: last send {0}, succeeded"
+msgstr "Suivi Nuzlocke : dernier envoi {0}, réussi"
+
+#: crates/romp-app/src/diagnostic.rs
+msgid "Nuzlocke tracking: last send {0}, failed"
+msgstr "Suivi Nuzlocke : dernier envoi {0}, échoué"
+
+#: crates/romp-app/src/diagnostic.rs
+msgid "End of diagnostic"
+msgstr "Fin du diagnostic"
+
 #: crates/romp-app/src/download.rs
 msgid "Could not reach the server"
 msgstr "Impossible d'accéder au serveur"

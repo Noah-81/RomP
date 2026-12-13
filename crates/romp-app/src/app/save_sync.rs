@@ -97,6 +97,30 @@ pub(super) fn stays_queued(result: &Result<Synced, Error>) -> bool {
     result.as_ref().err().is_some_and(retry_later)
 }
 
+/// Store keys the diagnostic's save-sync lines read: when the last sync succeeded, and when
+/// and why the last one failed.
+pub(super) const LAST_SYNC_OK_KEY: &str = "last_save_sync_ok";
+pub(super) const LAST_SYNC_ERROR_AT_KEY: &str = "last_save_sync_error_at";
+pub(super) const LAST_SYNC_ERROR_KEY: &str = "last_save_sync_error";
+
+fn now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
+/// Remembers how the last save sync went, for the diagnostic block.
+fn record_sync_outcome(store: &Arc<Mutex<Store>>, result: &Result<Synced, Error>) {
+    let store = store.lock().unwrap();
+    match result {
+        Ok(_) => store.set(LAST_SYNC_OK_KEY, &now_secs().to_string()),
+        Err(e) => {
+            store.set(LAST_SYNC_ERROR_AT_KEY, &now_secs().to_string());
+            store.set(LAST_SYNC_ERROR_KEY, &e.to_string());
+        }
+    }
+}
+
 /// The saves being synced right now, by the title of the game they belong to.
 #[derive(Default)]
 pub(super) struct Syncs {
@@ -824,6 +848,7 @@ impl Controller {
     }
 
     fn after_play_synced(&self, id: i64, result: Result<Synced, Error>) {
+        record_sync_outcome(&self.shared.store, &result);
         self.syncing_game.set(None);
         if !stays_queued(&result) {
             self.shared.store.lock().unwrap().remove_pending(id);
@@ -890,6 +915,7 @@ impl Controller {
                 if let Err(e) = &result {
                     tracing::warn!("pending save sync for {id}: {e}");
                 }
+                record_sync_outcome(&store, &result);
                 let go_on = keeps_retrying(&result);
                 let unreadable = matches!(result, Ok(Synced::Unreadable));
                 let failed = result

@@ -1242,6 +1242,118 @@ msgstr ""
 msgid "Size"
 msgstr ""
 
+#: crates/romp-app/src/diagnostic.rs
+msgid "Rompagnons diagnostic"
+msgstr ""
+
+#: crates/romp-app/src/diagnostic.rs
+msgid "Version: {0}"
+msgstr ""
+
+#: crates/romp-app/src/diagnostic.rs
+msgid "System: {0}"
+msgstr ""
+
+#: crates/romp-app/src/diagnostic.rs
+msgid "Installed cores:"
+msgstr ""
+
+#: crates/romp-app/src/diagnostic.rs
+msgid "  none"
+msgstr ""
+
+#: crates/romp-app/src/diagnostic.rs
+msgid "Vulkan available"
+msgstr ""
+
+#: crates/romp-app/src/diagnostic.rs
+msgid "Vulkan unavailable, OpenGL everywhere"
+msgstr ""
+
+#: crates/romp-app/src/diagnostic.rs
+msgid "Graphics: {0}"
+msgstr ""
+
+#: crates/romp-app/src/diagnostic.rs
+msgid "Vulkan"
+msgstr ""
+
+#: crates/romp-app/src/diagnostic.rs
+msgid "OpenGL"
+msgstr ""
+
+#: crates/romp-app/src/diagnostic.rs
+msgid "Graphics choice: {0}"
+msgstr ""
+
+#: crates/romp-app/src/diagnostic.rs
+msgid "OpenGL fallback: none"
+msgstr ""
+
+#: crates/romp-app/src/diagnostic.rs
+msgid "OpenGL fallback: a game will be retried on OpenGL"
+msgstr ""
+
+#: crates/romp-app/src/diagnostic.rs
+msgid "OpenGL fallback: trying {0} now"
+msgstr ""
+
+#: crates/romp-app/src/diagnostic.rs
+msgid "Fast forward: unlimited"
+msgstr ""
+
+#: crates/romp-app/src/diagnostic.rs
+msgid "Fast forward: x{0}"
+msgstr ""
+
+#: crates/romp-app/src/diagnostic.rs
+msgid "RomM: not signed in"
+msgstr ""
+
+#: crates/romp-app/src/diagnostic.rs
+msgid "RomM: server unreachable"
+msgstr ""
+
+#: crates/romp-app/src/diagnostic.rs
+msgid "RomM: reachable"
+msgstr ""
+
+#: crates/romp-app/src/diagnostic.rs
+msgid "Last save sync: {0}"
+msgstr ""
+
+#: crates/romp-app/src/diagnostic.rs
+msgid "Last save sync: never"
+msgstr ""
+
+#: crates/romp-app/src/diagnostic.rs
+msgid "Last save sync error: {0}"
+msgstr ""
+
+#: crates/romp-app/src/diagnostic.rs
+msgid "Last save sync error: none"
+msgstr ""
+
+#: crates/romp-app/src/diagnostic.rs
+msgid "Nuzlocke tracking: none running"
+msgstr ""
+
+#: crates/romp-app/src/diagnostic.rs
+msgid "Nuzlocke tracking: running, nothing sent yet"
+msgstr ""
+
+#: crates/romp-app/src/diagnostic.rs
+msgid "Nuzlocke tracking: last send {0}, succeeded"
+msgstr ""
+
+#: crates/romp-app/src/diagnostic.rs
+msgid "Nuzlocke tracking: last send {0}, failed"
+msgstr ""
+
+#: crates/romp-app/src/diagnostic.rs
+msgid "End of diagnostic"
+msgstr ""
+
 #: crates/romp-app/src/download.rs
 msgid "Could not reach the server"
 msgstr ""

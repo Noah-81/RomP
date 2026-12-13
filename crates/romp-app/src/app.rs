@@ -162,6 +162,8 @@ struct Controller {
     requested_slot: Cell<Option<u8>>,
     offline: Cell<bool>,
     offline_retry: RefCell<Option<Timer>>,
+    /// The last send to the Atelier for Nuzlocke tracking: when it was and whether it worked.
+    nuzlocke_last_send: Cell<Option<(i64, bool)>>,
     /// Whether the server syncs saves by channel (RomM 5.5), once its heartbeat has said.
     channels: Cell<Option<bool>>,
     asking_channels: Cell<bool>,
@@ -306,6 +308,7 @@ pub fn run() -> anyhow::Result<Option<std::path::PathBuf>> {
         requested_slot: Cell::new(None),
         offline: Cell::new(false),
         offline_retry: RefCell::new(None),
+        nuzlocke_last_send: Cell::new(None),
         channels: Cell::new(None),
         asking_channels: Cell::new(false),
         selected: RefCell::new("all".into()),

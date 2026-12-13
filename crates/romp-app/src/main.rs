@@ -14,6 +14,7 @@ mod cores;
 mod covers;
 mod credentials;
 mod details;
+mod diagnostic;
 mod dock;
 mod download;
 mod external;
