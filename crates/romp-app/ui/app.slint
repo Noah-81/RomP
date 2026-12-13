@@ -2,7 +2,8 @@ import { Locale, Row, Theme } from "theme.slint";
 import { FocusRing, KeyActivator } from "focus.slint";
 import { AchievementItem, AchievementRow } from "achievements.slint";
 import { HistoryEntry, HistoryItem, SlotCard, SlotPicture } from "slots.slint";
-import { Button, CheckBox, ComboBox, LineEdit, ListView, Palette, ProgressIndicator, ScrollView, Slider, Spinner, Switch } from "std-widgets.slint";
+import { Button } from "button.slint";
+import { CheckBox, ComboBox, LineEdit, ListView, Palette, ProgressIndicator, ScrollView, Slider, Spinner, Switch } from "std-widgets.slint";
 
 export struct SidebarEntry { header: bool, key: string, name: string, initial: string, count: int, icon: image, has-icon: bool, tint: bool, glyph: string, expanded: bool, can-add: bool, editable: bool, note: bool }
 export struct NotificationRow { id: int, title: string, body: string, level: string, when: string, unread: bool }
@@ -806,6 +807,13 @@ component Card inherits Rectangle {
                 border-radius: 8px;
                 clip: true;
                 background: Theme.surface-muted;
+                // Turquoise edge on downloaded games, so the state reads at a glance.
+                border-width: root.game.downloaded ? 2px : 0px;
+                border-color: Theme.accent.with-alpha(0.85);
+                // A soft turquoise halo on hover, a stronger one under keyboard focus, so a card
+                // reads clearly both with the mouse and with a controller.
+                drop-shadow-blur: root.game.focused || keys.has-focus ? 14px : touch.has-hover ? 18px : 0px;
+                drop-shadow-color: root.game.focused || keys.has-focus ? Theme.accent.with-alpha(0.55) : Theme.accent.with-alpha(0.3);
                 if root.game.has-cover: Image {
                     source: root.game.cover;
                     width: parent.width;
@@ -836,8 +844,10 @@ component Card inherits Rectangle {
                     width: 22px;
                     height: 22px;
                     border-radius: 11px;
-                    background: Theme.success;
-                    Text { horizontal-alignment: Locale.start; text: "✓"; color: Theme.text-strong; font-weight: 700; }
+                    background: Theme.accent-soft-strong;
+                    border-width: 2px;
+                    border-color: Theme.accent;
+                    Text { horizontal-alignment: Locale.start; text: "✓"; color: Theme.accent-text; font-weight: 700; }
                 }
                 if root.game.versions > 1: Rectangle {
                     x: Locale.rtl ? 8px : parent.width - self.width - 8px;
@@ -864,7 +874,7 @@ component Card inherits Rectangle {
             Text { horizontal-alignment: Locale.start; text: root.game.platform; overflow: elide; color: Theme.text-muted; font-size: Theme.font-small; horizontal-stretch: 1; }
             Text { horizontal-alignment: Locale.start;
                 text: root.game.in-library ? @tr("In RomM's library") : root.game.downloaded ? @tr("Downloaded") : @tr("On server");
-                color: root.game.downloaded ? Theme.success : Theme.text-muted;
+                color: root.game.downloaded ? Theme.accent-text : Theme.text-muted;
                 font-size: Theme.font-small;
                 font-weight: root.game.downloaded ? 600 : 400;
             }
@@ -1354,8 +1364,9 @@ component Library inherits Rectangle {
                                 height: 30px;
                                 width: pair-text.preferred-width + 24px;
                                 border-radius: 15px;
-                                background: pair-touch.has-hover ? Theme.accent-soft-strong : Theme.accent-soft;
-                                pair-text := Text { horizontal-alignment: Locale.start; text: root.pair-prompt; font-size: Theme.font-small; font-weight: 600; color: Theme.accent-text; }
+                                // The Soul Link pairing prompt takes the pink accent, like the social bits.
+                                background: pair-touch.has-hover ? Theme.accent-secondary.with-alpha(0.30) : Theme.accent-secondary-soft;
+                                pair-text := Text { horizontal-alignment: Locale.start; text: root.pair-prompt; font-size: Theme.font-small; font-weight: 600; color: Theme.accent-secondary-text; }
                                 accessible-role: button;
                                 accessible-label: root.pair-prompt;
                                 accessible-action-default => { root.pair-again(); }
@@ -1592,54 +1603,58 @@ component Library inherits Rectangle {
                 }
                 if root.notifications.length > 0: ListView {
                     vertical-stretch: 1;
-                    for n in root.notifications: HorizontalLayout {
-                        padding-top: 8px;
-                        padding-bottom: 8px;
-                        spacing: 10px;
-                        VerticalLayout {
-                            padding-top: 5px;
-                            alignment: start;
-                            Rectangle {
-                                width: 8px;
-                                height: 8px;
-                                border-radius: 4px;
-                                background: n.level == "error" ? Theme.danger
-                                    : n.level == "warning" ? Theme.warning
-                                    : n.level == "success" ? Theme.success
-                                    : Theme.accent;
-                                opacity: n.unread ? 1.0 : 0.45;
+                    for n in root.notifications: Rectangle {
+                        // Rounded rows; unread ones take the pink accent so they stand out.
+                        border-radius: Theme.radius;
+                        background: n.unread ? Theme.accent-secondary-soft : transparent;
+                        HorizontalLayout {
+                            padding: 8px;
+                            spacing: 10px;
+                            VerticalLayout {
+                                padding-top: 5px;
+                                alignment: start;
+                                Rectangle {
+                                    width: 8px;
+                                    height: 8px;
+                                    border-radius: 4px;
+                                    background: n.level == "error" ? Theme.danger
+                                        : n.level == "warning" ? Theme.warning
+                                        : n.level == "success" ? Theme.success
+                                        : Theme.accent-secondary;
+                                    opacity: n.unread ? 1.0 : 0.45;
+                                }
                             }
-                        }
-                        VerticalLayout {
-                            horizontal-stretch: 1;
-                            spacing: 2px;
-                            Text {
-                                horizontal-alignment: Locale.start;
-                                text: n.title;
-                                font-weight: n.unread ? 700 : 500;
-                                color: Theme.text-strong;
-                                wrap: word-wrap;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 2px;
+                                Text {
+                                    horizontal-alignment: Locale.start;
+                                    text: n.title;
+                                    font-weight: n.unread ? 700 : 500;
+                                    color: Theme.text-strong;
+                                    wrap: word-wrap;
+                                }
+                                if n.body != "": Text {
+                                    horizontal-alignment: Locale.start;
+                                    text: n.body;
+                                    color: Theme.text-secondary;
+                                    font-size: Theme.font-small;
+                                    wrap: word-wrap;
+                                }
+                                Text {
+                                    horizontal-alignment: Locale.start;
+                                    text: n.when;
+                                    color: Theme.text-muted;
+                                    font-size: Theme.font-caption;
+                                }
                             }
-                            if n.body != "": Text {
-                                horizontal-alignment: Locale.start;
-                                text: n.body;
-                                color: Theme.text-secondary;
-                                font-size: Theme.font-small;
-                                wrap: word-wrap;
-                            }
-                            Text {
-                                horizontal-alignment: Locale.start;
-                                text: n.when;
-                                color: Theme.text-muted;
-                                font-size: Theme.font-caption;
-                            }
-                        }
-                        VerticalLayout {
-                            alignment: start;
-                            IconButton {
-                                icon: @image-url("icons/close.svg");
-                                tooltip: @tr("Dismiss");
-                                clicked => { root.dismiss-notification(n.id); }
+                            VerticalLayout {
+                                alignment: start;
+                                IconButton {
+                                    icon: @image-url("icons/close.svg");
+                                    tooltip: @tr("Dismiss");
+                                    clicked => { root.dismiss-notification(n.id); }
+                                }
                             }
                         }
                     }

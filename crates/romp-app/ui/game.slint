@@ -1,7 +1,8 @@
 import { Locale, Row, Theme } from "theme.slint";
 import { AchievementItem, AchievementRow } from "achievements.slint";
 import { SlotCard, SlotPicture } from "slots.slint";
-import { Button, ScrollView } from "std-widgets.slint";
+import { Button } from "button.slint";
+import { ScrollView } from "std-widgets.slint";
 export struct GameRect { x: float, y: float, width: float, height: float }
 export struct GameGeometry { frame: GameRect, large-top-panel: GameRect }
 export struct PortRow { label: string, device: string }
@@ -302,9 +303,9 @@ component AchievementToast inherits Rectangle {
     in property <bool> has-badge;
     height: toast-row.preferred-height;
     background: Theme.scrim-strong;
-    border-radius: 10px;
+    border-radius: Theme.radius-large;
     border-width: 1px;
-    border-color: Theme.border-subtle;
+    border-color: Theme.accent-secondary;
     toast-row := HorizontalLayout {
         padding: 10px;
         spacing: 12px;
@@ -928,9 +929,9 @@ export component GameWindow inherits Window {
             x: (parent.width - self.width) / 2;
             y: 16px;
             background: Theme.scrim-strong;
-            border-radius: 10px;
+            border-radius: Theme.radius-large;
             border-width: 1px;
-            border-color: Theme.warning;
+            border-color: Theme.accent-secondary;
             HorizontalLayout {
                 padding: 10px;
                 spacing: 8px;
@@ -938,7 +939,7 @@ export component GameWindow inherits Window {
                     source: @image-url("icons/bell.svg");
                     width: 16px;
                     height: 16px;
-                    colorize: Theme.warning;
+                    colorize: Theme.accent-secondary;
                     y: (parent.height - self.height) / 2;
                 }
                 notice-text := Text {

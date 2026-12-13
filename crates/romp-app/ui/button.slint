@@ -1,0 +1,36 @@
+import { Theme } from "theme.slint";
+import { FocusRing, KeyActivator } from "focus.slint";
+
+/// The app's button, so primary actions take the logo's turquoise whatever the system accent is.
+/// Same surface as the std-widgets Button (text, primary, enabled, clicked), styled by Theme.
+export component Button inherits Rectangle {
+    in property <string> text;
+    in property <bool> primary: false;
+    in property <bool> enabled: true;
+    callback clicked();
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { root.clicked(); }
+    width: label.preferred-width + 32px;
+    height: max(32px, label.preferred-height + 14px);
+    border-radius: Theme.radius-small;
+    background: !root.enabled ? Theme.surface-muted
+        : root.primary ? (touch.pressed ? Theme.accent-pressed : touch.has-hover ? Theme.accent-hover : Theme.accent)
+        : (touch.pressed ? Theme.pressed : touch.has-hover ? Theme.hover : Theme.surface-muted);
+    border-width: root.primary ? 0px : 1px;
+    border-color: Theme.border;
+    label := Text {
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        text: root.text;
+        font-size: Theme.font-body;
+        font-weight: 600;
+        color: !root.enabled ? Theme.text-subtle
+            : root.primary ? Theme.accent-foreground
+            : Theme.text;
+    }
+    touch := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } }
+    keys := KeyActivator { enabled: root.enabled; activate => { root.clicked(); } }
+    if keys.has-focus: FocusRing { border-radius: root.border-radius; }
+}
