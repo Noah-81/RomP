@@ -510,10 +510,6 @@ msgid "Once a day, Rompagnons asks GitHub for its newest version, and tells you 
 msgstr "Einmal am Tag fragt Rompagnons bei GitHub nach seiner neuesten Version und sagt dir Bescheid, wenn es eine gibt."
 
 #: crates/romp-app/ui/app.slint
-msgid "Help translate Rompagnons on Crowdin"
-msgstr "Hilf mit, Rompagnons auf Crowdin zu übersetzen"
-
-#: crates/romp-app/ui/app.slint
 msgid "Your RomM server and this device's access to it."
 msgstr "Dein RomM-Server und der Zugriff dieses Geräts darauf."
 

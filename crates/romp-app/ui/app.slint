@@ -60,7 +60,6 @@ export global Brand {
     out property <string> fork-website-label: "github.com/Noah-81/Rompagnons";
     out property <string> author: "Beshr Kayali Reinholdsson";
     out property <string> author-website: "https://beshr.com";
-    out property <string> translate-website: "https://crowdin.com/project/romp";
     out property <string> tagline: @tr("Play your RomM library, each game in its own sandboxed emulator.");
 }
 
@@ -2562,13 +2561,6 @@ component SettingsPage inherits FocusScope {
                                 label: @tr("Check for updates");
                                 detail: @tr("Once a day, Rompagnons asks GitHub for its newest version, and tells you when there is one.");
                                 Switch { checked <=> root.check-updates; toggled => { root.prefs-changed(); } }
-                            }
-                        }
-                        Row {
-                            alignment: start;
-                            LinkButton {
-                                text: @tr("Help translate Rompagnons on Crowdin");
-                                clicked => { root.open-link(Brand.translate-website); }
                             }
                         }
                     }
