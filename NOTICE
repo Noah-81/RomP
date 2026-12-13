@@ -1,0 +1,16 @@
+Rompagnons
+==========
+
+Rompagnons is a modified version of RomP, https://github.com/RompEmu/RomP,
+copyright Beshr Kayali Reinholdsson and contributors, licensed under the GNU
+General Public License, version 3 or later (see LICENSE).
+
+Modifications by Noah, starting 2026-12-12 with the rename of the app to
+Rompagnons (commit 58b6ece) and the rename of its data folder, keychain
+service and save-channel labels. The modified source is published at
+https://github.com/Noah-81/RomP
+
+Rompagnons is free software: you can redistribute it and/or modify it under
+the terms of the GNU General Public License as published by the Free Software
+Foundation, either version 3 of the License, or (at your option) any later
+version. See LICENSE for the full text.

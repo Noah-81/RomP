@@ -40,6 +40,8 @@ contents:
     dst: /usr/share/metainfo/io.github.rompemu.romp.metainfo.xml
   - src: LICENSE
     dst: /usr/share/doc/romp/LICENSE
+  - src: NOTICE
+    dst: /usr/share/doc/romp/NOTICE
 
 # What RomP links to, and what winit loads when it opens a window on X11 or Wayland. Sound and
 # Vulkan are only recommended: a game still plays without them.

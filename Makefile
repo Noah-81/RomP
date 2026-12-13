@@ -23,21 +23,21 @@ NFPM := target/nfpm-$(NFPM_VERSION)
 
 APP := $(DIST)/RomP.app
 ICONSET := $(DIST)/RomP.iconset
-MACOS_ZIP := $(DIST)/RomP-$(RELEASE)-macos-$(ARCH).zip
-LINUX_NAME := RomP-$(RELEASE)-linux-$(ARCH)
+MACOS_ZIP := $(DIST)/Rompagnons-$(RELEASE)-macos-$(ARCH).zip
+LINUX_NAME := Rompagnons-$(RELEASE)-linux-$(ARCH)
 LINUX_TAR := $(DIST)/$(LINUX_NAME).tar.gz
-APPDIR := $(DIST)/RomP.AppDir
-APPIMAGE := $(DIST)/RomP-$(RELEASE)-$(ARCH).AppImage
+APPDIR := $(DIST)/Rompagnons.AppDir
+APPIMAGE := $(DIST)/Rompagnons-$(RELEASE)-$(ARCH).AppImage
 # For AppImageUpdate and the like: nightlies follow the nightly release, releases the latest one.
 APPIMAGE_CHANNEL := $(if $(filter nightly,$(RELEASE)),nightly,latest)
-APPIMAGE_UPDATE := gh-releases-zsync|RompEmu|RomP|$(APPIMAGE_CHANNEL)|RomP-*-$(ARCH).AppImage.zsync
+APPIMAGE_UPDATE := gh-releases-zsync|Noah-81|Rompagnons|$(APPIMAGE_CHANNEL)|Rompagnons-*-$(ARCH).AppImage.zsync
 # winit loads these when it starts on X11 and panics without them, and minimal installs
 # don't have libxkbcommon-x11, so the AppImage brings them. None is on AppImage's excludelist.
 LINUX_LIBDIR := /usr/lib/x86_64-linux-gnu
 APPIMAGE_LIBS := libxkbcommon.so.0 libxkbcommon-x11.so.0 libxcb-xkb.so.1
 APPIMAGE_LIB_PACKAGES := libxkbcommon0 libxkbcommon-x11-0 libxcb-xkb1
-PACKAGE := $(DIST)/RomP-$(RELEASE)-$(ARCH)
-WINDOWS_NAME := RomP-$(RELEASE)-windows-$(ARCH)
+PACKAGE := $(DIST)/Rompagnons-$(RELEASE)-$(ARCH)
+WINDOWS_NAME := Rompagnons-$(RELEASE)-windows-$(ARCH)
 WINDOWS_ZIP := $(DIST)/$(WINDOWS_NAME).zip
 
 ifeq ($(OS),Windows_NT)
@@ -104,7 +104,7 @@ app: build $(MOLTENVK_TAR)
 	cp $(BIN)/romp $(BIN)/romp-runner $(APP)/Contents/MacOS/
 	tar -xOf $(MOLTENVK_TAR) MoltenVK/MoltenVK/dynamic/dylib/macOS/libMoltenVK.dylib > $(APP)/Contents/Frameworks/libMoltenVK.dylib
 	lipo -thin arm64 -output $(APP)/Contents/Frameworks/libMoltenVK.dylib $(APP)/Contents/Frameworks/libMoltenVK.dylib
-	cp LICENSE $(APP)/Contents/Resources/
+	cp LICENSE NOTICE $(APP)/Contents/Resources/
 	cp -R crates/romp-app/shaders $(APP)/Contents/Resources/
 	tar -xOf $(MOLTENVK_TAR) MoltenVK/LICENSE > $(APP)/Contents/Resources/MoltenVK-LICENSE
 	sed -e 's/@VERSION@/$(CARGO_VERSION)/g' -e 's/@BUNDLE_ID@/$(BUNDLE_ID)/g' \
@@ -135,6 +135,7 @@ appimage: build $(APPIMAGETOOL) $(APPIMAGE_RUNTIME)
 	appstreamcli validate --no-net $(APPDIR)/usr/share/metainfo/$(BUNDLE_ID).metainfo.xml
 	cp packaging/linux/romp.png $(APPDIR)/
 	cp packaging/linux/romp.png $(APPDIR)/usr/share/icons/hicolor/256x256/apps/
+	cp LICENSE NOTICE $(APPDIR)/
 	cp -L $(addprefix $(LINUX_LIBDIR)/,$(APPIMAGE_LIBS)) $(APPDIR)/usr/lib/
 	patchelf --set-rpath '$$ORIGIN/../lib' $(APPDIR)/usr/bin/romp
 	patchelf --set-rpath '$$ORIGIN' $(addprefix $(APPDIR)/usr/lib/,$(APPIMAGE_LIBS))
@@ -169,7 +170,7 @@ glibc-check:
 dist-linux: appimage packages
 	rm -rf $(DIST)/$(LINUX_NAME) $(LINUX_TAR)
 	mkdir -p $(DIST)/$(LINUX_NAME)
-	cp $(BIN)/romp $(BIN)/romp-runner README.md LICENSE $(DIST)/$(LINUX_NAME)/
+	cp $(BIN)/romp $(BIN)/romp-runner README.md LICENSE NOTICE $(DIST)/$(LINUX_NAME)/
 	cp -R crates/romp-app/shaders $(DIST)/$(LINUX_NAME)/
 	tar -czf $(LINUX_TAR) -C $(DIST) $(LINUX_NAME)
 	rm -rf $(DIST)/$(LINUX_NAME)
@@ -178,7 +179,10 @@ dist-linux: appimage packages
 dist-windows: build
 	rm -rf $(DIST)/$(WINDOWS_NAME) $(WINDOWS_ZIP)
 	mkdir -p $(DIST)/$(WINDOWS_NAME)
-	cp $(BIN)/romp.exe $(BIN)/romp-runner.exe README.md LICENSE $(DIST)/$(WINDOWS_NAME)/
+	cp $(BIN)/romp.exe $(BIN)/romp-runner.exe README.md LICENSE NOTICE $(DIST)/$(WINDOWS_NAME)/
+	# The same binary under both names: Rompagnons for the shortcuts, romp.exe for the
+	# shortcuts and updaters of installs V9 to V11.
+	cp $(BIN)/romp.exe $(DIST)/$(WINDOWS_NAME)/rompagnons.exe
 	cp -R crates/romp-app/shaders $(DIST)/$(WINDOWS_NAME)/
 	cd $(DIST) && 7z a -bso0 $(WINDOWS_NAME).zip $(WINDOWS_NAME)
 	rm -rf $(DIST)/$(WINDOWS_NAME)

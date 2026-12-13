@@ -44,6 +44,12 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           gh release delete nightly --yes --cleanup-tag || true
+          # Installs V9 to V11 look for the old RomP-nightly-* names, so publish each
+          # Rompagnons-nightly-* file under both names. The .sha512 and .sig still match:
+          # they cover the file's bytes, not its name.
+          for f in dist/Rompagnons-nightly-*; do
+            cp "$f" "dist/$(basename "$f" | sed 's/^Rompagnons-/RomP-/')"
+          done
           gh release create nightly dist/* \
             --prerelease \
             --target "$GITHUB_SHA" \
