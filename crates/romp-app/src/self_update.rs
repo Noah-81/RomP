@@ -74,9 +74,9 @@ fn writable(dir: &Path) -> bool {
     tempfile::tempfile_in(dir).is_ok()
 }
 
-/// An empty folder beside the install for the update, left over from no earlier one. A
-/// non-empty `old` inside holds the backups of an update whose rollback failed: it is
-/// kept until someone recovers it, never wiped here.
+/// An empty folder beside the install for the update, left over from no earlier one. An
+/// `old` inside without the committed marker holds the backups of an update that never
+/// finished: it is kept until someone recovers it, never wiped here.
 pub fn staging(install: &Install) -> Result<PathBuf, String> {
     let dir = install.place().join(STAGING);
     if has_backups(&dir) {
@@ -91,9 +91,20 @@ pub fn staging(install: &Install) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
-/// Whether the staging folder holds backups of a failed update's rollback.
+/// Marker written into `old` once the swap that filled it succeeded. Backups under it belong
+/// to a finished update: `clean_up` removes them at the next start. Without the marker, `old`
+/// holds the backups of an interrupted update or a failed rollback and is never wiped.
+const COMMITTED: &str = ".committed";
+
+/// Whether the staging folder holds backups that must be kept, those of an update whose swap
+/// never finished. The marker of a successful transaction does not count: its backups are
+/// cleaned up at the next start instead of blocking every later update.
 fn has_backups(staging_dir: &Path) -> bool {
-    std::fs::read_dir(staging_dir.join("old")).is_ok_and(|mut entries| entries.next().is_some())
+    let old = staging_dir.join("old");
+    if old.join(COMMITTED).is_file() {
+        return false;
+    }
+    std::fs::read_dir(&old).is_ok_and(|mut entries| entries.next().is_some())
 }
 
 /// The checksum a downloaded file must match: GitHub's SHA-256 of it, or the SHA-512 a
@@ -351,35 +362,51 @@ fn only_entry(dir: &Path, wanted: impl Fn(&Path) -> bool) -> Option<PathBuf> {
 }
 
 /// Moves each new file or folder to its place, the one already there going into `old`. When
-/// one move fails, the ones already made are undone, so the install is as it was.
+/// one move fails, the ones already made are undone, so the install is as it was. A swap that
+/// completes marks `old` as committed, so its backups are cleaned up at the next start.
 fn swap(moves: &[(PathBuf, PathBuf)], old: &Path) -> Result<(), String> {
-    let mut done: Vec<(&Path, &Path, Option<PathBuf>)> = Vec::new();
+    // Each entry records whether the new file was actually put in place (`installed`): setting
+    // the old file aside and installing the new one are two steps, and the undo only reverses
+    // the ones that happened.
+    let mut done: Vec<(&Path, &Path, Option<PathBuf>, bool)> = Vec::new();
     for (new, target) in moves {
         let aside = std::fs::symlink_metadata(target)
             .is_ok()
             .then(|| old.join(target.file_name().unwrap_or_default()));
-        let step = (|| {
-            if let Some(aside) = &aside {
-                std::fs::rename(target, aside)?;
+        if let Some(aside) = &aside {
+            if let Err(e) = std::fs::rename(target, aside) {
+                return Err(rollback(&done, old, e));
             }
-            // Recorded even if the move below fails, so the rollback restores this one too.
-            done.push((new, target, aside));
-            std::fs::rename(new, target)
-        })();
-        if let Err(e) = step {
-            return Err(rollback(&done, old, e));
+        }
+        match std::fs::rename(new, target) {
+            Ok(()) => done.push((new, target, aside, true)),
+            Err(e) => {
+                done.push((new, target, aside, false));
+                return Err(rollback(&done, old, e));
+            }
         }
     }
+    // The transaction succeeded: mark its backups, so the next start cleans them up instead of
+    // keeping them (and blocking later updates) forever.
+    let _ = std::fs::write(old.join(COMMITTED), b"");
     Ok(())
 }
 
-/// Undoes the moves already made, in reverse. When an undo fails too, the error says so:
-/// the install may be half-updated and the backups stay in `old` until someone recovers them.
-fn rollback(done: &[(&Path, &Path, Option<PathBuf>)], old: &Path, cause: std::io::Error) -> String {
+/// Undoes the moves already made, in reverse, restoring each file set aside. When an undo
+/// fails too, the error says so: the install may be half-updated and the backups stay in `old`
+/// until someone recovers them.
+fn rollback(
+    done: &[(&Path, &Path, Option<PathBuf>, bool)],
+    old: &Path,
+    cause: std::io::Error,
+) -> String {
     let mut failed = String::new();
-    for (new, target, aside) in done.iter().rev() {
-        if let Err(e) = std::fs::rename(target, new) {
-            failed.push_str(&format!(" {e}"));
+    for (new, target, aside, installed) in done.iter().rev() {
+        // Only a move that put the new file in place has something to move back out.
+        if *installed {
+            if let Err(e) = std::fs::rename(target, new) {
+                failed.push_str(&format!(" {e}"));
+            }
         }
         if let Some(aside) = aside {
             if let Err(e) = std::fs::rename(aside, target) {
@@ -438,8 +465,8 @@ fn verify_mac(_app: &Path) -> Result<(), String> {
     Err(tr::tr!("The update isn't signed by Rompagnons' developer"))
 }
 
-/// Removes what an earlier update left beside the install, except the backups of a failed
-/// rollback, which stay until someone recovers them.
+/// Removes what an earlier update left beside the install, except the backups of an update
+/// that never finished, which stay until someone recovers them.
 pub fn clean_up(install: &Install) {
     let dir = install.place().join(STAGING);
     if has_backups(&dir) {
@@ -1274,7 +1301,7 @@ mod tests {
         let new_a = new.join("a");
         let dir_a = dir.path().join("a");
         let old_a = old.join("a");
-        let done = [(new_a.as_path(), dir_a.as_path(), Some(old_a))];
+        let done = [(new_a.as_path(), dir_a.as_path(), Some(old_a), true)];
         let cause = std::io::Error::new(std::io::ErrorKind::Other, "boom");
         let err = rollback(&done, &old, cause);
         std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -1297,6 +1324,53 @@ mod tests {
         // Recovered by hand, staging works again.
         std::fs::remove_dir_all(dir.path().join(".romp-update")).unwrap();
         assert!(staging(&install).is_ok());
+    }
+
+    #[test]
+    fn a_move_failing_after_the_old_file_was_set_aside_is_undone_without_a_failed_undo() {
+        let dir = tempfile::tempdir().unwrap();
+        let new = dir.path().join("new");
+        let old = dir.path().join("old");
+        std::fs::create_dir_all(&new).unwrap();
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(dir.path().join("README.md"), b"old readme").unwrap();
+        // No new/README.md: the move fails after the old one was set aside. The undo only has
+        // to put the old file back, and must not report a failed undo for the absent new one.
+        let moves = [(new.join("README.md"), dir.path().join("README.md"))];
+        let err = swap(&moves, &old).unwrap_err();
+        assert!(!err.contains("undoing it failed"), "{err}");
+        assert_eq!(
+            std::fs::read(dir.path().join("README.md")).unwrap(),
+            b"old readme"
+        );
+        assert!(!old.join("README.md").exists());
+    }
+
+    #[test]
+    fn a_successful_update_marks_its_backups_and_they_are_cleaned_at_the_next_start() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("romp.exe"), b"old").unwrap();
+        let install = Install::WindowsFolder {
+            dir: dir.path().to_path_buf(),
+        };
+        let staged = staging(&install).unwrap();
+        let downloaded = staged.join("Rompagnons-nightly-windows-x86_64.zip");
+        windows_zip(
+            &downloaded,
+            "Rompagnons-nightly-windows-x86_64",
+            &[("romp.exe", b"new")],
+        );
+        self::install(&install, &downloaded).unwrap();
+        assert_eq!(std::fs::read(dir.path().join("romp.exe")).unwrap(), b"new");
+        // The finished transaction left its backups behind, marked as committed.
+        assert!(staged.join("old/romp.exe").is_file());
+        assert!(staged.join("old/.committed").is_file());
+        // They do not block the next update...
+        let again = staging(&install).unwrap();
+        assert_eq!(left_in(&again), 0);
+        // ...and the next start cleans them up.
+        clean_up(&install);
+        assert!(!dir.path().join(".romp-update").exists());
     }
 
     #[test]
