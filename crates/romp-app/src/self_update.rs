@@ -74,12 +74,26 @@ fn writable(dir: &Path) -> bool {
     tempfile::tempfile_in(dir).is_ok()
 }
 
-/// An empty folder beside the install for the update, left over from no earlier one.
+/// An empty folder beside the install for the update, left over from no earlier one. A
+/// non-empty `old` inside holds the backups of an update whose rollback failed: it is
+/// kept until someone recovers it, never wiped here.
 pub fn staging(install: &Install) -> Result<PathBuf, String> {
     let dir = install.place().join(STAGING);
+    if has_backups(&dir) {
+        let path = dir.join("old").display().to_string();
+        return Err(tr::tr!(
+            "A previous update left its backups in {path}; recover them first",
+            path
+        ));
+    }
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     Ok(dir)
+}
+
+/// Whether the staging folder holds backups of a failed update's rollback.
+fn has_backups(staging_dir: &Path) -> bool {
+    std::fs::read_dir(staging_dir.join("old")).is_ok_and(|mut entries| entries.next().is_some())
 }
 
 /// The checksum a downloaded file must match: GitHub's SHA-256 of it, or the SHA-512 a
@@ -234,39 +248,12 @@ pub fn install(install: &Install, downloaded: &Path) -> Result<PathBuf, String> 
             Ok(app.clone())
         }
         Install::WindowsFolder { dir } => {
-            let name = downloaded.file_name().unwrap_or_default().to_string_lossy();
-            let archive = std::fs::File::open(downloaded).map_err(|e| e.to_string())?;
-            crate::external::extract(archive, &name, &new).map_err(unpack_failed)?;
-            let top = only_entry(&new, Path::is_dir)
-                .ok_or_else(|| tr::tr!("The update did not contain Rompagnons"))?;
-            // The update carries the program under one or both names.
-            let in_zip: Vec<&str> = WINDOWS_EXES
-                .iter()
-                .filter(|exe| top.join(exe).is_file())
-                .copied()
-                .collect();
-            if in_zip.is_empty() {
-                return Err(tr::tr!("The update did not contain Rompagnons"));
-            }
-            // Each name already in the install folder gets the new binary too, so the
-            // shortcuts and updaters of V9 to V11 installs keep working under either name.
-            for exe in WINDOWS_EXES {
-                if !in_zip.contains(&exe) && dir.join(exe).is_file() {
-                    std::fs::copy(top.join(in_zip[0]), top.join(exe)).map_err(|e| e.to_string())?;
-                }
-            }
-            let moves = std::fs::read_dir(&top)
-                .map_err(|e| e.to_string())?
-                .map(|entry| {
-                    let entry = entry.map_err(|e| e.to_string())?;
-                    Ok((entry.path(), dir.join(entry.file_name())))
-                })
-                .collect::<Result<Vec<_>, String>>()?;
-            swap(&moves, &old)?;
+            // Captured before anything is replaced: the new binary must also land under the
+            // name this Rompagnons runs as, so the relaunch starts it and not a stale copy.
             let running = std::env::current_exe()
                 .ok()
                 .and_then(|exe| exe.file_name().map(|n| n.to_string_lossy().into_owned()));
-            Ok(program_to_start(dir, running.as_deref()))
+            install_windows(dir, downloaded, &new, &old, running.as_deref())
         }
         Install::AppImage { file } => {
             #[cfg(unix)]
@@ -285,15 +272,66 @@ pub fn install(install: &Install, downloaded: &Path) -> Result<PathBuf, String> 
 /// romp.exe for the ones and the updaters of installs V9 to V11.
 const WINDOWS_EXES: [&str; 2] = ["rompagnons.exe", "romp.exe"];
 
+/// Unpacks a Windows update and swaps it into the install folder. The ZIP may carry the
+/// program as rompagnons.exe and/or romp.exe; every exe name already in the install folder,
+/// plus `running` (the name this Rompagnons runs under), gets the new binary too, so the
+/// shortcuts and the updaters of V9 to V11 installs keep working under any name. Returns the
+/// program to start once this Rompagnons has quit. Nothing changes when it fails.
+fn install_windows(
+    dir: &Path,
+    downloaded: &Path,
+    new: &Path,
+    old: &Path,
+    running: Option<&str>,
+) -> Result<PathBuf, String> {
+    let unpack_failed = |e| tr::tr!("Could not unpack the update ({e})", e);
+    let name = downloaded.file_name().unwrap_or_default().to_string_lossy();
+    let archive = std::fs::File::open(downloaded).map_err(|e| e.to_string())?;
+    crate::external::extract(archive, &name, new).map_err(unpack_failed)?;
+    let top = only_entry(new, Path::is_dir)
+        .ok_or_else(|| tr::tr!("The update did not contain Rompagnons"))?;
+    // The update must carry the program under at least one shipped name.
+    let shipped: Vec<&str> = WINDOWS_EXES
+        .iter()
+        .filter(|exe| top.join(exe).is_file())
+        .copied()
+        .collect();
+    if shipped.is_empty() {
+        return Err(tr::tr!("The update did not contain Rompagnons"));
+    }
+    let mut wanted: Vec<String> = WINDOWS_EXES
+        .iter()
+        .filter(|exe| top.join(exe).is_file() || dir.join(exe).is_file())
+        .map(|exe| exe.to_string())
+        .collect();
+    if let Some(name) = running {
+        if dir.join(name).is_file() && !wanted.iter().any(|n| n == name) {
+            wanted.push(name.to_string());
+        }
+    }
+    for exe in &wanted {
+        if !top.join(exe).is_file() {
+            std::fs::copy(top.join(shipped[0]), top.join(exe)).map_err(|e| e.to_string())?;
+        }
+    }
+    let moves = std::fs::read_dir(&top)
+        .map_err(|e| e.to_string())?
+        .map(|entry| {
+            let entry = entry.map_err(|e| e.to_string())?;
+            Ok((entry.path(), dir.join(entry.file_name())))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    swap(&moves, old)?;
+    Ok(program_to_start(dir, running))
+}
+
 /// The program to start after the update: the one this Rompagnons runs under when it is
-/// still there, else rompagnons.exe, else romp.exe.
+/// still there (whatever its name), else rompagnons.exe, else romp.exe.
 fn program_to_start(dir: &Path, running: Option<&str>) -> PathBuf {
     if let Some(name) = running {
-        if WINDOWS_EXES.contains(&name) {
-            let program = dir.join(name);
-            if program.is_file() {
-                return program;
-            }
+        let program = dir.join(name);
+        if program.is_file() {
+            return program;
         }
     }
     WINDOWS_EXES
@@ -324,24 +362,42 @@ fn swap(moves: &[(PathBuf, PathBuf)], old: &Path) -> Result<(), String> {
             if let Some(aside) = &aside {
                 std::fs::rename(target, aside)?;
             }
-            std::fs::rename(new, target).inspect_err(|_| {
-                if let Some(aside) = &aside {
-                    let _ = std::fs::rename(aside, target);
-                }
-            })
+            // Recorded even if the move below fails, so the rollback restores this one too.
+            done.push((new, target, aside));
+            std::fs::rename(new, target)
         })();
         if let Err(e) = step {
-            for (new, target, aside) in done.into_iter().rev() {
-                let _ = std::fs::rename(target, new);
-                if let Some(aside) = aside {
-                    let _ = std::fs::rename(aside, target);
-                }
-            }
-            return Err(tr::tr!("Could not put the update in place ({e})", e));
+            return Err(rollback(&done, old, e));
         }
-        done.push((new, target, aside));
     }
     Ok(())
+}
+
+/// Undoes the moves already made, in reverse. When an undo fails too, the error says so:
+/// the install may be half-updated and the backups stay in `old` until someone recovers them.
+fn rollback(done: &[(&Path, &Path, Option<PathBuf>)], old: &Path, cause: std::io::Error) -> String {
+    let mut failed = String::new();
+    for (new, target, aside) in done.iter().rev() {
+        if let Err(e) = std::fs::rename(target, new) {
+            failed.push_str(&format!(" {e}"));
+        }
+        if let Some(aside) = aside {
+            if let Err(e) = std::fs::rename(aside, target) {
+                failed.push_str(&format!(" {e}"));
+            }
+        }
+    }
+    if failed.is_empty() {
+        tr::tr!("Could not put the update in place ({cause})", cause)
+    } else {
+        let kept = old.display().to_string();
+        tr::tr!(
+            "Could not put the update in place ({cause}), and undoing it failed too ({failed}); the previous files are kept in {kept}",
+            cause,
+            failed,
+            kept
+        )
+    }
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -382,9 +438,18 @@ fn verify_mac(_app: &Path) -> Result<(), String> {
     Err(tr::tr!("The update isn't signed by Rompagnons' developer"))
 }
 
-/// Removes what an earlier update left beside the install.
+/// Removes what an earlier update left beside the install, except the backups of a failed
+/// rollback, which stay until someone recovers them.
 pub fn clean_up(install: &Install) {
-    let _ = std::fs::remove_dir_all(install.place().join(STAGING));
+    let dir = install.place().join(STAGING);
+    if has_backups(&dir) {
+        tracing::warn!(
+            "keeping the update backups in {}",
+            dir.join("old").display()
+        );
+        return;
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Starts the updated Rompagnons.
@@ -1140,7 +1205,13 @@ mod tests {
             program_to_start(dir.path(), Some("rompagnons.exe")),
             dir.path().join("rompagnons.exe")
         );
-        // Another program (a test runner, a renamed copy): the preferred name wins.
+        // A custom name the app was started under, still there: it is started again.
+        std::fs::write(dir.path().join("mon-romp.exe"), b"").unwrap();
+        assert_eq!(
+            program_to_start(dir.path(), Some("mon-romp.exe")),
+            dir.path().join("mon-romp.exe")
+        );
+        // Another program (a test runner): the preferred shipped name wins.
         assert_eq!(
             program_to_start(dir.path(), Some("something-else")),
             dir.path().join("rompagnons.exe")
@@ -1154,6 +1225,78 @@ mod tests {
             program_to_start(dir.path(), None),
             dir.path().join("romp.exe")
         );
+    }
+
+    #[test]
+    fn a_windows_install_also_updates_the_name_the_app_runs_under() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("romp.exe"), b"old").unwrap();
+        std::fs::write(dir.path().join("mon-romp.exe"), b"old").unwrap();
+        let new = dir.path().join("new");
+        let old = dir.path().join("old");
+        std::fs::create_dir_all(&new).unwrap();
+        std::fs::create_dir_all(&old).unwrap();
+        let downloaded = dir.path().join("Rompagnons-nightly-windows-x86_64.zip");
+        windows_zip(
+            &downloaded,
+            "Rompagnons-nightly-windows-x86_64",
+            &[("rompagnons.exe", b"new")],
+        );
+        let program =
+            install_windows(dir.path(), &downloaded, &new, &old, Some("mon-romp.exe")).unwrap();
+        // The relaunch goes to the very name the app was started under, now updated.
+        assert_eq!(program, dir.path().join("mon-romp.exe"));
+        assert_eq!(
+            std::fs::read(dir.path().join("mon-romp.exe")).unwrap(),
+            b"new"
+        );
+        assert_eq!(std::fs::read(dir.path().join("romp.exe")).unwrap(), b"new");
+        assert_eq!(
+            std::fs::read(dir.path().join("rompagnons.exe")).unwrap(),
+            b"new"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_rollback_that_fails_too_is_reported_instead_of_ignored() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let new = dir.path().join("new");
+        let old = dir.path().join("old");
+        std::fs::create_dir_all(&new).unwrap();
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(new.join("a"), b"new").unwrap();
+        std::fs::write(dir.path().join("a"), b"old").unwrap();
+        // A read-only `new` makes the undo's rename back into it fail, and the missing
+        // `old/a` makes the backup unrestorable: both errors must surface.
+        std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let new_a = new.join("a");
+        let dir_a = dir.path().join("a");
+        let old_a = old.join("a");
+        let done = [(new_a.as_path(), dir_a.as_path(), Some(old_a))];
+        let cause = std::io::Error::new(std::io::ErrorKind::Other, "boom");
+        let err = rollback(&done, &old, cause);
+        std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(err.contains("undoing it failed"), "{err}");
+        assert!(err.contains("kept in"), "{err}");
+        // Nothing was undone.
+        assert_eq!(std::fs::read(dir.path().join("a")).unwrap(), b"old");
+    }
+
+    #[test]
+    fn staging_refuses_to_wipe_the_backups_of_a_failed_rollback() {
+        let dir = tempfile::tempdir().unwrap();
+        let install = Install::WindowsFolder {
+            dir: dir.path().to_path_buf(),
+        };
+        std::fs::create_dir_all(dir.path().join(".romp-update/old")).unwrap();
+        std::fs::write(dir.path().join(".romp-update/old/romp.exe"), b"backup").unwrap();
+        assert!(staging(&install).is_err());
+        assert!(dir.path().join(".romp-update/old/romp.exe").is_file());
+        // Recovered by hand, staging works again.
+        std::fs::remove_dir_all(dir.path().join(".romp-update")).unwrap();
+        assert!(staging(&install).is_ok());
     }
 
     #[test]
@@ -1202,8 +1345,22 @@ mod tests {
             dir: dir.path().to_path_buf(),
         };
         clean_up(&install);
-        std::fs::create_dir_all(dir.path().join(".romp-update/old/shaders")).unwrap();
+        std::fs::create_dir_all(dir.path().join(".romp-update/new/shaders")).unwrap();
+        std::fs::write(dir.path().join(".romp-update/junk"), b"").unwrap();
         clean_up(&install);
         assert!(!dir.path().join(".romp-update").exists());
+    }
+
+    #[test]
+    fn clean_up_keeps_the_backups_of_a_failed_rollback() {
+        let dir = tempfile::tempdir().unwrap();
+        let install = Install::WindowsFolder {
+            dir: dir.path().to_path_buf(),
+        };
+        std::fs::create_dir_all(dir.path().join(".romp-update/old")).unwrap();
+        std::fs::write(dir.path().join(".romp-update/old/romp.exe"), b"backup").unwrap();
+        std::fs::write(dir.path().join(".romp-update/junk"), b"").unwrap();
+        clean_up(&install);
+        assert!(dir.path().join(".romp-update/old/romp.exe").is_file());
     }
 }

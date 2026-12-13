@@ -247,12 +247,26 @@ pub async fn latest(
     release_from(found, platform).ok_or_else(|| format!("{tag} isn't a version"))
 }
 
-/// The greatest `hucflix-test-N` above `build` among the releases; other tags don't count.
-fn newest_hucflix<'a>(releases: &'a [GitHubRelease], build: u64) -> Option<&'a GitHubRelease> {
-    releases
+/// The `hucflix-test-N` releases above `build`, greatest number first; other tags don't count.
+fn hucflix_releases_above<'a>(releases: &'a [GitHubRelease], build: u64) -> Vec<&'a GitHubRelease> {
+    let mut found: Vec<&GitHubRelease> = releases
         .iter()
         .filter(|r| hucflix_tag(&r.tag_name).is_some_and(|n| n > build))
-        .max_by_key(|r| hucflix_tag(&r.tag_name).unwrap_or(0))
+        .collect();
+    found.sort_by_key(|r| std::cmp::Reverse(hucflix_tag(&r.tag_name).unwrap_or(0)));
+    found
+}
+
+/// The release to install from the candidates, greatest Hucflix number first: the first
+/// with a complete set for this platform (file + .sha512 + .sig), so an incomplete newer
+/// pre-release cannot mask an installable older one. When none is complete, the newest,
+/// only to link its page.
+fn pick_hucflix(candidates: &[&GitHubRelease], platform: Platform) -> Release {
+    candidates
+        .iter()
+        .map(|r| hucflix_release(r, platform))
+        .find(|r| r.installable())
+        .unwrap_or_else(|| hucflix_release(candidates[0], platform))
 }
 
 fn hucflix_release(found: &GitHubRelease, platform: Platform) -> Release {
@@ -302,9 +316,11 @@ pub async fn latest_hucflix(
         .json()
         .await
         .map_err(|e| e.to_string())?;
-    let newest = newest_hucflix(&found, build)
-        .ok_or_else(|| format!("no Hucflix release after hucflix-test-{build}"))?;
-    Ok(hucflix_release(newest, platform))
+    let candidates = hucflix_releases_above(&found, build);
+    if candidates.is_empty() {
+        return Err(format!("no Hucflix release after hucflix-test-{build}"));
+    }
+    Ok(pick_hucflix(&candidates, platform))
 }
 
 /// This build's version, as shown to the person: `Hucflix 9` on a Hucflix build.
@@ -608,15 +624,6 @@ mod tests {
         "RomP-nightly-x86_64.AppImage.sig",
     ];
 
-    const ROMPAGNONS_FILES: [&str; 6] = [
-        "Rompagnons-nightly-windows-x86_64.zip",
-        "Rompagnons-nightly-windows-x86_64.zip.sha512",
-        "Rompagnons-nightly-windows-x86_64.zip.sig",
-        "Rompagnons-nightly-x86_64.AppImage",
-        "Rompagnons-nightly-x86_64.AppImage.sha512",
-        "Rompagnons-nightly-x86_64.AppImage.sig",
-    ];
-
     const BOTH_SETS: [&str; 12] = [
         "Rompagnons-nightly-windows-x86_64.zip",
         "Rompagnons-nightly-windows-x86_64.zip.sha512",
@@ -633,7 +640,7 @@ mod tests {
     ];
 
     #[test]
-    fn the_greatest_hucflix_tag_above_the_build_wins() {
+    fn the_greatest_hucflix_tag_above_the_build_comes_first() {
         let releases = vec![
             github("v0.14.0", &HUCFLIX_FILES),
             github("hucflix-test-8", &HUCFLIX_FILES),
@@ -641,17 +648,45 @@ mod tests {
             github("hucflix-test-11", &HUCFLIX_FILES),
             github("hucflix-test-9", &HUCFLIX_FILES),
         ];
-        assert_eq!(
-            newest_hucflix(&releases, 8).map(|r| r.tag_name.as_str()),
-            Some("hucflix-test-11")
-        );
+        let above: Vec<&str> = hucflix_releases_above(&releases, 8)
+            .iter()
+            .map(|r| r.tag_name.as_str())
+            .collect();
+        assert_eq!(above, ["hucflix-test-11", "hucflix-test-9"]);
         // Equal or lower numbers, and tags that aren't Hucflix, are ignored.
-        assert_eq!(newest_hucflix(&releases, 11).map(|r| &r.tag_name), None);
-        assert_eq!(newest_hucflix(&releases, 12).map(|r| &r.tag_name), None);
-        assert_eq!(
-            newest_hucflix(&[github("v0.14.0", &HUCFLIX_FILES)], 0).map(|r| &r.tag_name),
-            None
+        assert!(hucflix_releases_above(&releases, 11).is_empty());
+        assert!(hucflix_releases_above(&releases, 12).is_empty());
+        assert!(hucflix_releases_above(&[github("v0.14.0", &HUCFLIX_FILES)], 0).is_empty());
+    }
+
+    #[test]
+    fn an_incomplete_newer_prerelease_does_not_mask_an_installable_older_one() {
+        // hucflix-test-11 has the Windows ZIP but no .sig; hucflix-test-10 is complete.
+        let incomplete = github(
+            "hucflix-test-11",
+            &[
+                "Rompagnons-nightly-windows-x86_64.zip",
+                "Rompagnons-nightly-windows-x86_64.zip.sha512",
+            ],
         );
+        let complete = github("hucflix-test-10", &BOTH_SETS);
+        let candidates = [&incomplete, &complete];
+        let release = pick_hucflix(&candidates, Platform::Windows);
+        assert_eq!(release.version, "hucflix-test-10");
+        assert_eq!(
+            release.file.as_deref(),
+            Some("Rompagnons-nightly-windows-x86_64.zip")
+        );
+        assert!(release.installable());
+        // Both complete: the newest wins.
+        let newer = github("hucflix-test-11", &BOTH_SETS);
+        let release = pick_hucflix(&[&newer, &complete], Platform::Windows);
+        assert_eq!(release.version, "hucflix-test-11");
+        assert!(release.installable());
+        // None complete for this platform: the newest is returned, just to link its page.
+        let release = pick_hucflix(&candidates, Platform::MacOs);
+        assert_eq!(release.version, "hucflix-test-11");
+        assert!(!release.installable());
     }
 
     #[test]
