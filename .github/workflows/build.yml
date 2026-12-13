@@ -63,6 +63,14 @@ jobs:
       - name: Install Make
         if: runner.os == 'Windows'
         run: choco install make --no-progress -y
+      # Inno Setup builds the Windows installer. The Windows runners ship it on the PATH;
+      # install it when they don't.
+      - name: Install Inno Setup when the runner has none
+        if: runner.os == 'Windows'
+        run: |
+          if ! command -v iscc >/dev/null 2>&1; then
+            choco install innosetup --no-progress -y
+          fi
       - run: make dist VERSION="$VERSION"
         env:
           VERSION: ${{ inputs.version }}
@@ -82,5 +90,6 @@ jobs:
             dist/*.AppImage.zsync
             dist/*.deb
             dist/*.rpm
+            dist/*.exe
             dist/*.sha512
           if-no-files-found: error

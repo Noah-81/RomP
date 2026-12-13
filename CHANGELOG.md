@@ -6,6 +6,7 @@ All notable changes to Rompagnons are listed here. The format follows [Keep a Ch
 
 ### Added
 
+- Windows: a standard installer, Rompagnons-Setup-x86_64.exe, built by the CI from the same content as the zip. It installs per user, without admin rights, into %LOCALAPPDATA%\Programs\Rompagnons, with Start Menu and optional desktop shortcuts and an entry in Add or Remove Programs. Uninstalling removes the program files but keeps the data folder %LOCALAPPDATA%\Romp. The built-in updater keeps updating the installed folder in place.
 - PS Vita games play, on Vita3K, straight from their zip or .vpk. RomP fetches the Vita's system software from RomM and installs it on the first play; in-game saves sync with RomM. On Apple Silicon Macs the core comes from RomP's own build, as for PS2. .pkg games aren't supported.
 - RPCS3 and xemu keep themselves up to date: when you play, RomP installs a newer version first if there is one, checking once a day, and removes the old one. If the update fails, the game plays with the version you have.
 - Saves that fail to reach RomM are tried again until they do, every few minutes and the next time RomP starts, also after quitting in the middle of a sync. Quitting while a save is uploading waits for it, showing which game is syncing, with a button to quit at once.
