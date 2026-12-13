@@ -46,6 +46,11 @@ APPIMAGE_LIB_PACKAGES := libxkbcommon0 libxkbcommon-x11-0 libxcb-xkb1
 PACKAGE := $(DIST)/Rompagnons-$(RELEASE)-$(ARCH)
 WINDOWS_NAME := Rompagnons-$(RELEASE)-windows-$(ARCH)
 WINDOWS_ZIP := $(DIST)/$(WINDOWS_NAME).zip
+WINDOWS_SETUP := $(DIST)/Rompagnons-Setup-x86_64.exe
+# The Inno Setup compiler, preinstalled on the CI's Windows runners.
+ISCC ?= iscc
+# Git Bash's `pwd -W` gives a Windows path (D:\...) the native iscc understands.
+WIN_CWD := $(shell pwd -W 2>/dev/null || pwd)
 
 ifeq ($(OS),Windows_NT)
 PLATFORM := windows
@@ -190,15 +195,20 @@ dist-linux: appimage packages
 	$(call checksum,$(LINUX_TAR))
 
 dist-windows: build
-	rm -rf $(DIST)/$(WINDOWS_NAME) $(WINDOWS_ZIP)
+	rm -rf $(DIST)/$(WINDOWS_NAME) $(WINDOWS_ZIP) $(WINDOWS_SETUP)
 	mkdir -p $(DIST)/$(WINDOWS_NAME)
 	cp $(BIN)/romp-runner.exe README.md LICENSE NOTICE $(DIST)/$(WINDOWS_NAME)/
 	# The program ships under its published name only: rompagnons.exe.
 	cp $(BIN)/romp.exe $(DIST)/$(WINDOWS_NAME)/rompagnons.exe
 	cp -R crates/romp-app/shaders $(DIST)/$(WINDOWS_NAME)/
 	cd $(DIST) && 7z a -bso0 $(WINDOWS_NAME).zip $(WINDOWS_NAME)
+	# The installer is built from the same staged folder as the zip.
+	$(ISCC) "/DAppVersion=$(CARGO_VERSION)" "/DPayloadDir=$(WIN_CWD)/$(DIST)/$(WINDOWS_NAME)" \
+		"/DSetupOutputDir=$(WIN_CWD)/$(DIST)" "/DIconFile=$(WIN_CWD)/crates/romp-app/assets/icon.ico" \
+		"/DLicenseFile=$(WIN_CWD)/LICENSE" "/DNoticeFile=$(WIN_CWD)/NOTICE" packaging/windows/rompagnons.iss
 	rm -rf $(DIST)/$(WINDOWS_NAME)
 	$(call checksum,$(WINDOWS_ZIP))
+	$(call checksum,$(WINDOWS_SETUP))
 
 clean:
 	rm -rf $(DIST)
