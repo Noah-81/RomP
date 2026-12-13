@@ -192,9 +192,8 @@ dist-linux: appimage packages
 dist-windows: build
 	rm -rf $(DIST)/$(WINDOWS_NAME) $(WINDOWS_ZIP)
 	mkdir -p $(DIST)/$(WINDOWS_NAME)
-	cp $(BIN)/romp.exe $(BIN)/romp-runner.exe README.md LICENSE NOTICE $(DIST)/$(WINDOWS_NAME)/
-	# The same binary under both names: Rompagnons for the shortcuts, romp.exe for the
-	# shortcuts and updaters of installs V9 to V11.
+	cp $(BIN)/romp-runner.exe README.md LICENSE NOTICE $(DIST)/$(WINDOWS_NAME)/
+	# The program ships under its published name only: rompagnons.exe.
 	cp $(BIN)/romp.exe $(DIST)/$(WINDOWS_NAME)/rompagnons.exe
 	cp -R crates/romp-app/shaders $(DIST)/$(WINDOWS_NAME)/
 	cd $(DIST) && 7z a -bso0 $(WINDOWS_NAME).zip $(WINDOWS_NAME)

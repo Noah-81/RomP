@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-# Publish a signed Hucflix pre-release hucflix-test-N on Noah-81/Rompagnons, under both the
-# Rompagnons-nightly-* names and the old RomP-nightly-* ones, so installs V9 to V11 (whose
-# updater only knows the RomP names) and newer builds (which prefer Rompagnons-*) both
-# update. Each name gets its .sha512 and its Ed25519 .sig: 12 files on the release.
+# Publish a signed Hucflix pre-release hucflix-test-N on Noah-81/Rompagnons, under the
+# Rompagnons-nightly-* names only (the updater looks for no other name). Each file gets its
+# .sha512 and its Ed25519 .sig: 6 files on the release.
 #
 # Usage: packaging/publish-hucflix.sh <N> <commit-sha> <folder>
 #   <folder> holds the romp-Windows and romp-Linux artifacts downloaded from a
@@ -34,11 +33,8 @@ cd "$WORK"
 
 cp "$ZIP" Rompagnons-nightly-windows-x86_64.zip
 cp "$IMG" Rompagnons-nightly-x86_64.AppImage
-cp Rompagnons-nightly-windows-x86_64.zip RomP-nightly-windows-x86_64.zip
-cp Rompagnons-nightly-x86_64.AppImage RomP-nightly-x86_64.AppImage
 
-for f in Rompagnons-nightly-windows-x86_64.zip RomP-nightly-windows-x86_64.zip \
-         Rompagnons-nightly-x86_64.AppImage RomP-nightly-x86_64.AppImage; do
+for f in Rompagnons-nightly-windows-x86_64.zip Rompagnons-nightly-x86_64.AppImage; do
   sha512sum "$f" > "$f.sha512"
   openssl pkeyutl -sign -rawin -inkey "$KEY" -in "$f" -out "$f.sig"
   test "$(stat -c %s "$f.sig")" = 64
@@ -49,7 +45,4 @@ gh release create "$TAG" -R Noah-81/Rompagnons --target "$SHA" --prerelease \
   --title "Rompagnons · Préversion de test $N" \
   Rompagnons-nightly-windows-x86_64.zip Rompagnons-nightly-windows-x86_64.zip.sha512 \
   Rompagnons-nightly-windows-x86_64.zip.sig Rompagnons-nightly-x86_64.AppImage \
-  Rompagnons-nightly-x86_64.AppImage.sha512 Rompagnons-nightly-x86_64.AppImage.sig \
-  RomP-nightly-windows-x86_64.zip RomP-nightly-windows-x86_64.zip.sha512 \
-  RomP-nightly-windows-x86_64.zip.sig RomP-nightly-x86_64.AppImage \
-  RomP-nightly-x86_64.AppImage.sha512 RomP-nightly-x86_64.AppImage.sig
+  Rompagnons-nightly-x86_64.AppImage.sha512 Rompagnons-nightly-x86_64.AppImage.sig
