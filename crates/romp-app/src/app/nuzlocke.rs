@@ -196,6 +196,11 @@ fn now_secs() -> i64 {
         .map_or(0, |d| d.as_secs() as i64)
 }
 
+/// Remembers the last send to the Atelier for the diagnostic block.
+fn record_send(ok: bool) {
+    super::with_controller(|c| c.nuzlocke_last_send.set(Some((now_secs(), ok))));
+}
+
 #[derive(Default)]
 struct SpriteCache {
     folder: String,
@@ -417,6 +422,7 @@ impl Controller {
             } else {
                 failing = true;
             }
+            record_send(panel.is_some());
             show_panel(
                 &http,
                 &window,
@@ -444,6 +450,7 @@ impl Controller {
                 } else {
                     failing = true;
                 }
+                record_send(ok);
                 // A rejected RAM sample can return the older save in the middle of a battle.
                 if team.is_some() && panel.as_ref().is_some_and(|panel| !panel.direct) {
                     continue;

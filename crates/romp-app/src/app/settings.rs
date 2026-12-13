@@ -1,8 +1,9 @@
-use super::{on_ui, with_controller, Controller, SCREEN_LIBRARY, SCREEN_SETTINGS};
+use super::{on_ui, save_sync, with_controller, Controller, SCREEN_LIBRARY, SCREEN_SETTINGS};
 use crate::achievements::popups;
 use crate::console_settings::{self, Chosen};
 use crate::cores::core_for_platform;
 use crate::details::human_size;
+use crate::diagnostic::{self, Fallback, Nuzlocke, Romm, Snapshot};
 use crate::gamepads::Button;
 use crate::i18n::translate;
 use crate::mapping::{self, Assigned, BUTTONS, HOTKEYS};
@@ -992,16 +993,133 @@ impl Controller {
         let Some(ui) = self.ui() else { return };
         let note = match crate::logs::last_game_in(&paths::logs_dir()) {
             None => tr!("No game was played in Rompagnons’ last five launches."),
-            Some(log) => match arboard::Clipboard::new().and_then(|mut c| c.set_text(log)) {
-                Ok(()) => tr!("Copied. Paste it into your bug report."),
-                Err(e) => {
-                    tracing::warn!("copying the log: {e}");
-                    tr!("The log couldn’t be copied. Use Show log and attach romp.log instead.")
+            Some(log) => {
+                let block = diagnostic::block(&self.diagnostic_snapshot());
+                let text = diagnostic::sanitize_all(&format!("{block}\n\n{log}"));
+                match arboard::Clipboard::new().and_then(|mut c| c.set_text(text)) {
+                    Ok(()) => tr!("Copied. Paste it into your bug report."),
+                    Err(e) => {
+                        tracing::warn!("copying the log: {e}");
+                        tr!("The log couldn’t be copied. Use Show log and attach romp.log instead.")
+                    }
                 }
-            },
+            }
         };
         ui.set_about_log_note(note.into());
     }
+
+    /// The state the diagnostic block reports, gathered for "Copy log".
+    fn diagnostic_snapshot(&self) -> Snapshot {
+        let cores = self
+            .shared
+            .cores
+            .installed_versions()
+            .iter()
+            .map(|(core, version)| {
+                let origin = crate::cores::release_origin(core);
+                match origin {
+                    Some((repo, Some(tag))) => format!("{name} ({repo} {tag})", name = core.name),
+                    Some((repo, None)) => {
+                        let short = version.get(..12).unwrap_or(version);
+                        format!("{name} ({repo} {short})", name = core.name)
+                    }
+                    None => format!(
+                        "{name} ({version})",
+                        name = core.name,
+                        version = short_version(version)
+                    ),
+                }
+            })
+            .collect();
+        let chosen = self.console_choices();
+        let graphics_choices = console_settings::console_groups(&chosen)
+            .filter(|c| crate::cores::has_graphics_choice(c.core))
+            .map(|c| {
+                (
+                    c.name.to_string(),
+                    console_settings::uses_vulkan(c.core, &chosen),
+                )
+            })
+            .collect();
+        let fallback = if let Some(core_id) = self.opengl_trying.get() {
+            let name = crate::cores::all_cores()
+                .find(|c| c.id == core_id)
+                .map_or(core_id, |c| c.name);
+            Fallback::Trying(name.to_string())
+        } else if self.graphics_retry.get().is_some() {
+            Fallback::RetryWaiting
+        } else {
+            Fallback::None
+        };
+        let romm = if self.client.borrow().is_none() {
+            Romm::NotSignedIn
+        } else if self.offline.get() {
+            Romm::Unreachable
+        } else {
+            Romm::Reachable
+        };
+        let (last_save_sync, last_save_error) = {
+            let store = self.shared.store.lock().unwrap();
+            let ok = store
+                .get(save_sync::LAST_SYNC_OK_KEY)
+                .and_then(|v| v.parse::<i64>().ok())
+                .map(day_and_time);
+            let error = store.get(save_sync::LAST_SYNC_ERROR_KEY).map(|msg| {
+                let at = store
+                    .get(save_sync::LAST_SYNC_ERROR_AT_KEY)
+                    .and_then(|v| v.parse::<i64>().ok())
+                    .map(day_and_time)
+                    .unwrap_or_default();
+                if at.is_empty() {
+                    msg
+                } else {
+                    format!("{at}: {msg}")
+                }
+            });
+            (ok, error)
+        };
+        let nuzlocke = if self.running.borrow().is_some() {
+            match self.nuzlocke_last_send.get() {
+                Some((at, ok)) => Nuzlocke::Sent {
+                    at: day_and_time(at),
+                    ok,
+                },
+                None => Nuzlocke::NoSendYet,
+            }
+        } else {
+            Nuzlocke::NotTracking
+        };
+        Snapshot {
+            version: crate::updates::current_version(),
+            system: format!("{} {}", std::env::consts::OS, std::env::consts::ARCH),
+            cores,
+            vulkan_available: crate::vulkan::available(),
+            graphics_choices,
+            fallback,
+            fast_forward: self.prefs.get().fast_forward_speed(),
+            romm,
+            last_save_sync,
+            last_save_error,
+            nuzlocke,
+        }
+    }
+}
+
+/// A moment in seconds since the epoch, as this computer's clock reads it.
+fn day_and_time(at_secs: i64) -> String {
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64);
+    crate::details::day_and_time(at_secs * 1000, now_ms, crate::sync::local_offset(at_secs))
+}
+
+/// A core's recorded version, shortened: the buildbot's HTTP date loses its weekday and
+/// time, a release's checksum keeps its first digits.
+fn short_version(version: &str) -> &str {
+    let without_gmt = version.split(" GMT").next().unwrap_or(version);
+    without_gmt
+        .split_once(", ")
+        .map_or(without_gmt, |(_, date)| date)
 }
 
 /// A picked index, kept within `list`.

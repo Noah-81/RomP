@@ -332,6 +332,16 @@ pub fn all_cores() -> impl Iterator<Item = &'static CoreInfo> {
     CORES.iter().map(|(_, core)| core)
 }
 
+/// Where a release core is published from, as `owner/repository` and the release tag when
+/// the URL pins one, so a diagnostic can say e.g. `Noah-81/azahar-romp v2127.1-romp3`.
+pub fn release_origin(core: &CoreInfo) -> Option<(&'static str, Option<&'static str>)> {
+    let (base, _) = released(core)?;
+    let rest = base.strip_prefix("https://github.com/")?;
+    let repo = rest.get(..rest.find("/releases/")?)?;
+    let tag = rest.rsplit("/download/").next().filter(|t| *t != "latest");
+    Some((repo, tag))
+}
+
 pub fn core_for_platform(slug: &str) -> Option<&'static CoreInfo> {
     choices_for_platform(slug).next()
 }
@@ -831,6 +841,23 @@ impl Cores {
             serde_json::from_slice(&std::fs::read(dir.join("manifest.json")).ok()?).ok()?;
         let path = dir.join(&manifest.file);
         (sha256_hex(&std::fs::read(&path).ok()?) == manifest.sha256).then_some(path)
+    }
+
+    /// The installed cores with the version their manifest records, for a diagnostic: each
+    /// core whose files are present and match the manifest's checksum, once per core.
+    pub fn installed_versions(&self) -> Vec<(&'static CoreInfo, String)> {
+        let mut seen = std::collections::HashSet::new();
+        all_cores()
+            .filter(|core| seen.insert(core.id))
+            .filter_map(|core| {
+                let dir = self.dir.join(core.id);
+                let manifest: Manifest =
+                    serde_json::from_slice(&std::fs::read(dir.join("manifest.json")).ok()?).ok()?;
+                let verified =
+                    sha256_hex(&std::fs::read(dir.join(&manifest.file)).ok()?) == manifest.sha256;
+                verified.then(|| (core, manifest.version))
+            })
+            .collect()
     }
 
     pub async fn install(
