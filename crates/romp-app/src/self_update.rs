@@ -279,14 +279,14 @@ pub fn install(install: &Install, downloaded: &Path) -> Result<PathBuf, String> 
     }
 }
 
-/// The names the Windows program is published under: Rompagnons for new shortcuts,
-/// romp.exe for the ones and the updaters of installs V9 to V11.
+/// The names the Windows program may be installed under: rompagnons.exe since the rename,
+/// romp.exe from before it.
 const WINDOWS_EXES: [&str; 2] = ["rompagnons.exe", "romp.exe"];
 
 /// Unpacks a Windows update and swaps it into the install folder. The ZIP may carry the
 /// program as rompagnons.exe and/or romp.exe; every exe name already in the install folder,
 /// plus `running` (the name this Rompagnons runs under), gets the new binary too, so the
-/// shortcuts and the updaters of V9 to V11 installs keep working under any name. Returns the
+/// install keeps working under whatever name it was started from. Returns the
 /// program to start once this Rompagnons has quit. Nothing changes when it fails.
 fn install_windows(
     dir: &Path,

@@ -68,19 +68,13 @@ impl Platform {
         }
     }
 
-    /// The Hucflix pre-release assets for this platform, best name first: Rompagnons-* since
-    /// the rename, RomP-* as published before it, which installs V9 to V11 still look for.
-    /// Only Windows and AppImage are published.
+    /// The Hucflix pre-release asset for this platform: the Rompagnons-* name only, since
+    /// installs are V12 ones reinstalled by hand and no longer look for the old RomP-nightly-*
+    /// names. Only Windows and AppImage are published.
     fn hucflix_assets(self) -> &'static [&'static str] {
         match self {
-            Self::Windows => &[
-                "Rompagnons-nightly-windows-x86_64.zip",
-                "RomP-nightly-windows-x86_64.zip",
-            ],
-            Self::AppImage => &[
-                "Rompagnons-nightly-x86_64.AppImage",
-                "RomP-nightly-x86_64.AppImage",
-            ],
+            Self::Windows => &["Rompagnons-nightly-windows-x86_64.zip"],
+            Self::AppImage => &["Rompagnons-nightly-x86_64.AppImage"],
             _ => &[],
         }
     }
@@ -272,9 +266,8 @@ fn pick_hucflix(candidates: &[&GitHubRelease], platform: Platform) -> Release {
 fn hucflix_release(found: &GitHubRelease, platform: Platform) -> Release {
     let asset_of = |name: &str| found.assets.iter().find(|a| a.name == name);
     let beside = |name: &str, suffix: &str| asset_of(&format!("{name}{suffix}"));
-    // The first name with a complete set (file + .sha512 + .sig) wins, so an incomplete
-    // Rompagnons-* asset can't mask a complete RomP-* one. Without any complete set, the
-    // first name with just the file is kept, and `installable` then refuses it.
+    // The asset with a complete set (file + .sha512 + .sig) wins; without a complete set the
+    // file alone is kept, and `installable` then refuses it.
     let names = platform.hucflix_assets();
     let complete = names
         .iter()
@@ -616,21 +609,16 @@ mod tests {
     }
 
     const HUCFLIX_FILES: [&str; 6] = [
-        "RomP-nightly-windows-x86_64.zip",
-        "RomP-nightly-windows-x86_64.zip.sha512",
-        "RomP-nightly-windows-x86_64.zip.sig",
-        "RomP-nightly-x86_64.AppImage",
-        "RomP-nightly-x86_64.AppImage.sha512",
-        "RomP-nightly-x86_64.AppImage.sig",
-    ];
-
-    const BOTH_SETS: [&str; 12] = [
         "Rompagnons-nightly-windows-x86_64.zip",
         "Rompagnons-nightly-windows-x86_64.zip.sha512",
         "Rompagnons-nightly-windows-x86_64.zip.sig",
         "Rompagnons-nightly-x86_64.AppImage",
         "Rompagnons-nightly-x86_64.AppImage.sha512",
         "Rompagnons-nightly-x86_64.AppImage.sig",
+    ];
+
+    /// The old RomP-nightly-* names, published before the rename: no longer looked for.
+    const OLD_ROMP_NAMES: [&str; 6] = [
         "RomP-nightly-windows-x86_64.zip",
         "RomP-nightly-windows-x86_64.zip.sha512",
         "RomP-nightly-windows-x86_64.zip.sig",
@@ -669,7 +657,7 @@ mod tests {
                 "Rompagnons-nightly-windows-x86_64.zip.sha512",
             ],
         );
-        let complete = github("hucflix-test-10", &BOTH_SETS);
+        let complete = github("hucflix-test-10", &HUCFLIX_FILES);
         let candidates = [&incomplete, &complete];
         let release = pick_hucflix(&candidates, Platform::Windows);
         assert_eq!(release.version, "hucflix-test-10");
@@ -679,7 +667,7 @@ mod tests {
         );
         assert!(release.installable());
         // Both complete: the newest wins.
-        let newer = github("hucflix-test-11", &BOTH_SETS);
+        let newer = github("hucflix-test-11", &HUCFLIX_FILES);
         let release = pick_hucflix(&[&newer, &complete], Platform::Windows);
         assert_eq!(release.version, "hucflix-test-11");
         assert!(release.installable());
@@ -697,34 +685,12 @@ mod tests {
         assert_eq!(release.display(), "Hucflix 9");
         assert_eq!(
             release.file.as_deref(),
-            Some("RomP-nightly-windows-x86_64.zip")
+            Some("Rompagnons-nightly-windows-x86_64.zip")
         );
         assert!(release
             .download
             .as_deref()
-            .is_some_and(|u| u.ends_with("/RomP-nightly-windows-x86_64.zip")));
-        assert!(release
-            .sha512_url
-            .as_deref()
-            .is_some_and(|u| u.ends_with("/RomP-nightly-windows-x86_64.zip.sha512")));
-        assert!(release
-            .sig_url
-            .as_deref()
-            .is_some_and(|u| u.ends_with("/RomP-nightly-windows-x86_64.zip.sig")));
-        assert!(release.installable());
-        let image = hucflix_release(&found, Platform::AppImage);
-        assert_eq!(image.file.as_deref(), Some("RomP-nightly-x86_64.AppImage"));
-        assert!(image.installable());
-    }
-
-    #[test]
-    fn a_hucflix_release_prefers_the_rompagnons_names_when_both_sets_are_complete() {
-        let found = github("hucflix-test-9", &BOTH_SETS);
-        let release = hucflix_release(&found, Platform::Windows);
-        assert_eq!(
-            release.file.as_deref(),
-            Some("Rompagnons-nightly-windows-x86_64.zip")
-        );
+            .is_some_and(|u| u.ends_with("/Rompagnons-nightly-windows-x86_64.zip")));
         assert!(release
             .sha512_url
             .as_deref()
@@ -743,8 +709,22 @@ mod tests {
     }
 
     #[test]
-    fn an_incomplete_rompagnons_set_does_not_mask_a_complete_romp_set() {
-        // Rompagnons-* is there but its .sig is missing; the complete RomP-* set wins.
+    fn the_old_romp_nightly_names_are_ignored() {
+        // A release carrying only the old RomP-nightly-* set has no download for us.
+        let found = github("hucflix-test-9", &OLD_ROMP_NAMES);
+        let release = hucflix_release(&found, Platform::Windows);
+        assert_eq!(release.download, None);
+        assert_eq!(release.file, None);
+        assert!(!release.installable());
+        let image = hucflix_release(&found, Platform::AppImage);
+        assert_eq!(image.file, None);
+        assert!(!image.installable());
+    }
+
+    #[test]
+    fn an_incomplete_rompagnons_set_is_not_rescued_by_a_complete_romp_set() {
+        // Rompagnons-* is there but its .sig is missing; the complete old RomP-* set beside it
+        // is not used: the update is refused rather than taken from an unlooked-for name.
         let found = github(
             "hucflix-test-9",
             &[
@@ -758,9 +738,10 @@ mod tests {
         let release = hucflix_release(&found, Platform::Windows);
         assert_eq!(
             release.file.as_deref(),
-            Some("RomP-nightly-windows-x86_64.zip")
+            Some("Rompagnons-nightly-windows-x86_64.zip")
         );
-        assert!(release.installable());
+        assert_eq!(release.sig_url, None);
+        assert!(!release.installable());
     }
 
     #[test]
@@ -790,15 +771,15 @@ mod tests {
             "https://github.com/RompEmu/RomP/releases/tag/hucflix-test-9"
         );
         // The asset there but its .sha512 or .sig missing is not installable either.
-        let only_asset = github("hucflix-test-9", &["RomP-nightly-windows-x86_64.zip"]);
+        let only_asset = github("hucflix-test-9", &["Rompagnons-nightly-windows-x86_64.zip"]);
         let release = hucflix_release(&only_asset, Platform::Windows);
         assert!(release.download.is_some());
         assert!(!release.installable());
         let no_sig = github(
             "hucflix-test-9",
             &[
-                "RomP-nightly-windows-x86_64.zip",
-                "RomP-nightly-windows-x86_64.zip.sha512",
+                "Rompagnons-nightly-windows-x86_64.zip",
+                "Rompagnons-nightly-windows-x86_64.zip.sha512",
             ],
         );
         let release = hucflix_release(&no_sig, Platform::Windows);
@@ -898,7 +879,7 @@ mod tests {
         assert_eq!(found.display(), "Hucflix 10");
         assert_eq!(
             found.download.as_deref(),
-            Some("https://example.com/RomP-nightly-x86_64.AppImage")
+            Some("https://example.com/Rompagnons-nightly-x86_64.AppImage")
         );
         // Nothing newer than the build itself.
         let result = latest_hucflix(
