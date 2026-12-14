@@ -1510,6 +1510,13 @@ impl Controller {
             },
             "graphics chosen"
         );
+        let resolution_server = self
+            .shared
+            .store
+            .lock()
+            .unwrap()
+            .get("server")
+            .unwrap_or_default();
         let options = GameOptions {
             core: core_path,
             rom,
@@ -1598,25 +1605,19 @@ impl Controller {
             resolution_override: (core.id == "azahar")
                 .then(|| {
                     let store = self.shared.store.lock().unwrap();
-                    let server = store.get("server").unwrap_or_default();
-                    store.resolution_override(&server, detail.id)
+                    store.resolution_override(&resolution_server, detail.id)
                 })
                 .flatten(),
             resolution_changed: {
                 let store = self.shared.store.clone();
-                let server = self
-                    .shared
-                    .store
-                    .lock()
-                    .unwrap()
-                    .get("server")
-                    .unwrap_or_default();
                 let id = detail.id;
                 Box::new(move |choice| {
                     let store = store.lock().unwrap();
                     match choice {
-                        Some(factor) => store.set_resolution_override(&server, id, factor),
-                        None => store.clear_resolution_override(&server, id),
+                        Some(factor) => {
+                            store.set_resolution_override(&resolution_server, id, factor)
+                        }
+                        None => store.clear_resolution_override(&resolution_server, id),
                     }
                 })
             },

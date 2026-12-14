@@ -345,8 +345,6 @@ struct Game {
     resolution: Cell<u8>,
     /// The console's resolution setting, which a game without its own choice follows.
     resolution_console: u8,
-    /// This game's own resolution factor, `None` while it follows the console's setting.
-    resolution_override: Cell<Option<u8>>,
     resolution_changed: ResolutionChanged,
     resolution_supported: bool,
     states_dir: PathBuf,
@@ -1376,7 +1374,6 @@ impl Game {
     /// game's own choice (`Some`) or a return to the console's setting (`None`).
     fn choose_resolution(&self, choice: Option<u8>) {
         let factor = effective_resolution(self.resolution_console, choice);
-        self.resolution_override.set(choice);
         (self.resolution_changed)(choice);
         if factor != self.resolution.get() {
             self.resolution.set(factor);
@@ -1621,16 +1618,15 @@ pub fn launch(
     let resolution_console = launched_resolution(&opts.options);
     let resolution_override = opts
         .resolution_override
+        .filter(|_| resolution_supported)
         .filter(|v| (RESOLUTION_MIN..=RESOLUTION_MAX).contains(v));
     let resolution = effective_resolution(resolution_console, resolution_override);
     let mut options = opts.options;
-    if resolution_supported {
-        if let Some(choice) = resolution_override {
-            if let Some(entry) = options.iter_mut().find(|(key, _)| key == RESOLUTION_OPTION) {
-                entry.1 = choice.to_string();
-            } else {
-                options.push((RESOLUTION_OPTION.into(), choice.to_string()));
-            }
+    if let Some(choice) = resolution_override {
+        if let Some(entry) = options.iter_mut().find(|(key, _)| key == RESOLUTION_OPTION) {
+            entry.1 = choice.to_string();
+        } else {
+            options.push((RESOLUTION_OPTION.into(), choice.to_string()));
         }
     }
     let cfg = SessionConfig {
@@ -1777,7 +1773,6 @@ pub fn launch(
             states,
             resolution: Cell::new(resolution),
             resolution_console,
-            resolution_override: Cell::new(resolution_override),
             resolution_changed: opts.resolution_changed,
             resolution_supported,
             states_dir: opts.states_dir.clone(),
