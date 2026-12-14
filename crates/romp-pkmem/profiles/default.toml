@@ -1,0 +1,188 @@
+# Profils de memoire pkmem embarques dans le binaire (voir catalog.rs).
+# Source : romp-runner/src/nuzlocke_gba.rs (layouts pret, Ironmon-Tracker, pokebot-gen3),
+# valides par le runner. Seuls les profils verifies sont ici.
+# team     : equipe (6 x pk3 de 100 octets), `count` = nombre de Pokemon.
+# battle   : `active` = octet de l'etat de combat (bit 1, masque 0x02, plus 0x03 de
+#            nombre de combattants), `opponents` = tableau battle_mons (0x58 par
+#            combattant, `count` = nombre de combattants), `map` = groupe puis numero
+#            de carte (2 octets) dans SaveBlock1 + 4.
+
+# Emerald US
+[[profile]]
+[profile.game]
+generation = "gen3"
+console = "gba"
+code = "BPEE"
+[profile.team]
+count = { kind = "fixed", address = 0x020244E9 }
+members = { kind = "fixed", address = 0x020244EC }
+stride = 100
+[profile.battle]
+active = { kind = "fixed", address = 0x030026F9 }
+map = { kind = "pointer", address = 0x03005D8C, offset = 4 }
+[profile.battle.opponents]
+count = { kind = "fixed", address = 0x0202406C }
+members = { kind = "fixed", address = 0x02024084 }
+stride = 88
+
+# Emerald FR
+[[profile]]
+[profile.game]
+generation = "gen3"
+console = "gba"
+code = "BPEF"
+[profile.team]
+count = { kind = "fixed", address = 0x020244E9 }
+members = { kind = "fixed", address = 0x020244EC }
+stride = 100
+[profile.battle]
+active = { kind = "fixed", address = 0x030026F9 }
+map = { kind = "pointer", address = 0x03005D8C, offset = 4 }
+[profile.battle.opponents]
+count = { kind = "fixed", address = 0x0202406C }
+members = { kind = "fixed", address = 0x02024084 }
+stride = 88
+
+# FireRed US
+[[profile]]
+[profile.game]
+generation = "gen3"
+console = "gba"
+code = "BPRE"
+[profile.team]
+count = { kind = "fixed", address = 0x02024029 }
+members = { kind = "fixed", address = 0x02024284 }
+stride = 100
+[profile.battle]
+active = { kind = "fixed", address = 0x03003529 }
+map = { kind = "pointer", address = 0x03005008, offset = 4 }
+[profile.battle.opponents]
+count = { kind = "fixed", address = 0x02023BCC }
+members = { kind = "fixed", address = 0x02023BE4 }
+stride = 88
+
+# LeafGreen US
+[[profile]]
+[profile.game]
+generation = "gen3"
+console = "gba"
+code = "BPGE"
+[profile.team]
+count = { kind = "fixed", address = 0x02024029 }
+members = { kind = "fixed", address = 0x02024284 }
+stride = 100
+[profile.battle]
+active = { kind = "fixed", address = 0x03003529 }
+map = { kind = "pointer", address = 0x03005008, offset = 4 }
+[profile.battle.opponents]
+count = { kind = "fixed", address = 0x02023BCC }
+members = { kind = "fixed", address = 0x02023BE4 }
+stride = 88
+
+# FireRed FR
+[[profile]]
+[profile.game]
+generation = "gen3"
+console = "gba"
+code = "BPRF"
+[profile.team]
+count = { kind = "fixed", address = 0x02024029 }
+members = { kind = "fixed", address = 0x02024284 }
+stride = 100
+[profile.battle]
+active = { kind = "fixed", address = 0x03003479 }
+map = { kind = "pointer", address = 0x03004F58, offset = 4 }
+[profile.battle.opponents]
+count = { kind = "fixed", address = 0x02023BCC }
+members = { kind = "fixed", address = 0x02023BE4 }
+stride = 88
+
+# LeafGreen FR
+[[profile]]
+[profile.game]
+generation = "gen3"
+console = "gba"
+code = "BPGF"
+[profile.team]
+count = { kind = "fixed", address = 0x02024029 }
+members = { kind = "fixed", address = 0x02024284 }
+stride = 100
+[profile.battle]
+active = { kind = "fixed", address = 0x03003479 }
+map = { kind = "pointer", address = 0x03004F58, offset = 4 }
+[profile.battle.opponents]
+count = { kind = "fixed", address = 0x02023BCC }
+members = { kind = "fixed", address = 0x02023BE4 }
+stride = 88
+
+# Ruby US
+[[profile]]
+[profile.game]
+generation = "gen3"
+console = "gba"
+code = "AXVE"
+[profile.team]
+count = { kind = "fixed", address = 0x03004350 }
+members = { kind = "fixed", address = 0x03004360 }
+stride = 100
+[profile.battle]
+active = { kind = "fixed", address = 0x03001BAD }
+map = { kind = "fixed", address = 0x02025738 }
+[profile.battle.opponents]
+count = { kind = "fixed", address = 0x02024A68 }
+members = { kind = "fixed", address = 0x02024A80 }
+stride = 88
+
+# Sapphire US
+[[profile]]
+[profile.game]
+generation = "gen3"
+console = "gba"
+code = "AXPE"
+[profile.team]
+count = { kind = "fixed", address = 0x03004350 }
+members = { kind = "fixed", address = 0x03004360 }
+stride = 100
+[profile.battle]
+active = { kind = "fixed", address = 0x03001BAD }
+map = { kind = "fixed", address = 0x02025738 }
+[profile.battle.opponents]
+count = { kind = "fixed", address = 0x02024A68 }
+members = { kind = "fixed", address = 0x02024A80 }
+stride = 88
+
+# Ruby FR
+[[profile]]
+[profile.game]
+generation = "gen3"
+console = "gba"
+code = "AXVF"
+[profile.team]
+count = { kind = "fixed", address = 0x03004360 }
+members = { kind = "fixed", address = 0x03004370 }
+stride = 100
+[profile.battle]
+active = { kind = "fixed", address = 0x03001BAD }
+map = { kind = "fixed", address = 0x02025738 }
+[profile.battle.opponents]
+count = { kind = "fixed", address = 0x02024A68 }
+members = { kind = "fixed", address = 0x02024A80 }
+stride = 88
+
+# Sapphire FR
+[[profile]]
+[profile.game]
+generation = "gen3"
+console = "gba"
+code = "AXPF"
+[profile.team]
+count = { kind = "fixed", address = 0x03004360 }
+members = { kind = "fixed", address = 0x03004370 }
+stride = 100
+[profile.battle]
+active = { kind = "fixed", address = 0x03001BAD }
+map = { kind = "fixed", address = 0x02025738 }
+[profile.battle.opponents]
+count = { kind = "fixed", address = 0x02024A68 }
+members = { kind = "fixed", address = 0x02024A80 }
+stride = 88
