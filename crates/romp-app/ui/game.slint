@@ -478,7 +478,9 @@ component GameMenu inherits Rectangle {
     callback open-look();
     in property <bool> resolution-supported: false;
     in property <int> resolution: 1;
+    in property <bool> resolution-override: false;
     callback step-resolution(int);
+    callback use-console-resolution();
 
     property <bool> keyboard: root.menu-key == "Esc";
 
@@ -651,16 +653,24 @@ component GameMenu inherits Rectangle {
             }
             if root.resolution-supported: Stepper {
                 label: @tr("Internal resolution");
-                value: root.resolution + "×";
+                // An explicit per-game factor shows bare; an inherited one says where it comes
+                // from, even when both factors are the same number.
+                value: root.resolution + "×" + (root.resolution-override ? "" : " · " + @tr("console setting"));
                 focused: root.focused-item == 11 + root.ports.length + (root.disc-label != "" ? 1 : 0);
                 step(d) => { root.step-resolution(d); }
+            }
+            if root.resolution-supported: MenuRow {
+                text: @tr("Use the console setting");
+                icon: @image-url("icons/settings.svg");
+                focused: root.focused-item == 11 + root.ports.length + (root.disc-label != "" ? 1 : 0) + 1;
+                clicked => { root.use-console-resolution(); }
             }
             MenuDivider { }
             MenuRow {
                 text: @tr("Quit game");
                 icon: @image-url("icons/quit.svg");
                 danger: true;
-                focused: root.focused-item == 11 + root.ports.length + (root.disc-label != "" ? 1 : 0) + (root.resolution-supported ? 1 : 0);
+                focused: root.focused-item == 11 + root.ports.length + (root.disc-label != "" ? 1 : 0) + (root.resolution-supported ? 2 : 0);
                 clicked => { root.quit(); }
             }
             Text {
@@ -819,7 +829,9 @@ export component GameWindow inherits Window {
     in property <bool> hardcore;
     in property <bool> resolution-supported: false;
     in property <int> resolution: 1;
+    in property <bool> resolution-override: false;
     callback step-resolution(int);
+    callback use-console-resolution();
     in property <[string]> trackers;
     in property <[image]> challenge-badges;
     in property <string> progress-title;
@@ -1071,7 +1083,9 @@ export component GameWindow inherits Window {
             open-look => { root.open-look(); }
             resolution-supported: root.resolution-supported;
             resolution: root.resolution;
+            resolution-override: root.resolution-override;
             step-resolution(d) => { root.step-resolution(d); }
+            use-console-resolution => { root.use-console-resolution(); }
             cycle-port(i, step) => { root.cycle-port(i, step); }
             disc-label: root.disc-label;
             step-disc(d) => { root.step-disc(d); }

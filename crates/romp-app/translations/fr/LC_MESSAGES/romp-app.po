@@ -947,6 +947,14 @@ msgid "Internal resolution"
 msgstr "Résolution interne"
 
 #: crates/romp-app/ui/game.slint
+msgid "console setting"
+msgstr "réglage de la console"
+
+#: crates/romp-app/ui/game.slint
+msgid "Use the console setting"
+msgstr "Utiliser le réglage de la console"
+
+#: crates/romp-app/ui/game.slint
 msgid "Quit game"
 msgstr "Quitter la partie"
 

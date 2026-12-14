@@ -30,6 +30,9 @@ pub type VolumeChanged = Box<dyn Fn(u8)>;
 pub type PopupsChanged = Box<dyn Fn(u8, u8)>;
 pub type SavePlacement = Box<dyn Fn(usize, &Observed)>;
 pub type ScreenshotTaken = Box<dyn Fn(PathBuf)>;
+/// Told the resolution factor chosen for this game in the pause menu, or `None` when it goes
+/// back to following the console's setting.
+pub type ResolutionChanged = Box<dyn Fn(Option<u8>)>;
 
 /// How a console is drawn, and where the player's changes to it are kept.
 pub struct LookOptions {
@@ -89,6 +92,9 @@ pub struct GameOptions {
     pub achievements: Option<crate::achievements::popups::Launch>,
     pub look: Option<LookOptions>,
     pub smoke: Option<crate::smoke::Smoke>,
+    /// This game's saved internal resolution factor, when it has one; Azahar only.
+    pub resolution_override: Option<u8>,
+    pub resolution_changed: ResolutionChanged,
 }
 
 pub struct CoreGame {
@@ -229,6 +235,8 @@ pub fn run(
             popups_changed: Box::new(|_, _| {}),
             placements: Vec::new(),
             save_placement: Box::new(|_, _| {}),
+            resolution_override: None,
+            resolution_changed: Box::new(|_| {}),
         },
         |_, _| {},
         || {},
@@ -335,6 +343,11 @@ struct Game {
     states: bool,
     /// The internal resolution factor the core currently renders at, Azahar only.
     resolution: Cell<u8>,
+    /// The console's resolution setting, which a game without its own choice follows.
+    resolution_console: u8,
+    /// This game's own resolution factor, `None` while it follows the console's setting.
+    resolution_override: Cell<Option<u8>>,
+    resolution_changed: ResolutionChanged,
     resolution_supported: bool,
     states_dir: PathBuf,
     slots_open: Cell<bool>,
@@ -361,8 +374,8 @@ const MENU_PORTS_START: i32 = 11;
 const ACHIEVEMENT_ROW: f32 = 52.0;
 const VOLUME_STEP: i32 = 10;
 /// The internal resolution the pause menu can switch between at runtime, Azahar only.
-const RESOLUTION_MIN: u8 = 1;
-const RESOLUTION_MAX: u8 = 5;
+pub(crate) const RESOLUTION_MIN: u8 = 1;
+pub(crate) const RESOLUTION_MAX: u8 = 5;
 /// The core whose internal resolution changes at runtime in the pause menu prototype.
 const RESOLUTION_CORE: &str = "azahar_libretro";
 const RESOLUTION_OPTION: &str = "citra_resolution_factor";
@@ -387,6 +400,21 @@ fn disc_row(discs: Option<Discs>, ports: usize) -> Option<i32> {
     discs
         .filter(|d| d.count > 1)
         .map(|_| MENU_PORTS_START + ports as i32)
+}
+
+/// The pause menu rows about the internal resolution, after the ports and the disc row: the
+/// stepper, then the row that goes back to the console's setting. Both exist only for the
+/// core that applies a change at runtime.
+fn resolution_rows(
+    supported: bool,
+    ports: usize,
+    discs: Option<Discs>,
+) -> (Option<i32>, Option<i32>) {
+    if !supported {
+        return (None, None);
+    }
+    let stepper = MENU_PORTS_START + ports as i32 + i32::from(disc_row(discs, ports).is_some());
+    (Some(stepper), Some(stepper + 1))
 }
 
 const MENU_ROW: [i32; 3] = [MENU_RESUME, MENU_PAUSE, MENU_RESTART];
@@ -499,6 +527,14 @@ fn launched_resolution(options: &[(String, String)]) -> u8 {
         .and_then(|(_, value)| value.parse::<u8>().ok())
         .unwrap_or(RESOLUTION_MIN)
         .clamp(RESOLUTION_MIN, RESOLUTION_MAX)
+}
+
+/// The factor a game starts at: the game's own saved choice when it is one the pause menu can
+/// apply, else the console's setting.
+fn effective_resolution(console: u8, game_choice: Option<u8>) -> u8 {
+    game_choice
+        .filter(|v| (RESOLUTION_MIN..=RESOLUTION_MAX).contains(v))
+        .unwrap_or(console)
 }
 
 impl Game {
@@ -1116,6 +1152,7 @@ impl Game {
             + ports as i32
             + i32::from(self.disc_row().is_some())
             + i32::from(self.resolution_row().is_some())
+            + i32::from(self.resolution_console_row().is_some())
             + 1
     }
 
@@ -1238,6 +1275,9 @@ impl Game {
         if Some(item) == self.disc_row() {
             return self.step_disc(1);
         }
+        if Some(item) == self.resolution_console_row() {
+            return self.use_console_resolution();
+        }
         if Some(item) == self.resolution_row() {
             return self.step_resolution(1);
         }
@@ -1300,15 +1340,27 @@ impl Game {
     /// The menu row of the resolution stepper, after the ports and the disc row, when the core
     /// supports changing it at runtime.
     fn resolution_row(&self) -> Option<i32> {
-        self.resolution_supported.then(|| {
-            MENU_PORTS_START
-                + self.pickable_ports().len() as i32
-                + i32::from(self.disc_row().is_some())
-        })
+        resolution_rows(
+            self.resolution_supported,
+            self.pickable_ports().len(),
+            self.discs.get(),
+        )
+        .0
+    }
+
+    /// The menu row right after the stepper, which goes back to the console's resolution setting.
+    fn resolution_console_row(&self) -> Option<i32> {
+        resolution_rows(
+            self.resolution_supported,
+            self.pickable_ports().len(),
+            self.discs.get(),
+        )
+        .1
     }
 
     /// Changes the internal resolution while the game runs: the runner marks the libretro
     /// variable dirty and the core applies it on its next frame, without restarting the game.
+    /// The new factor is remembered as this game's own choice.
     fn step_resolution(&self, step: i32) {
         if !self.resolution_supported {
             return;
@@ -1317,13 +1369,33 @@ impl Game {
         if next == self.resolution.get() {
             return;
         }
-        self.resolution.set(next);
-        self.send(&AppMsg::SetOption {
-            key: RESOLUTION_OPTION.into(),
-            value: next.to_string(),
-        });
+        self.choose_resolution(Some(next));
+    }
+
+    /// Applies a resolution factor to the running game and tells the app whether it is this
+    /// game's own choice (`Some`) or a return to the console's setting (`None`).
+    fn choose_resolution(&self, choice: Option<u8>) {
+        let factor = effective_resolution(self.resolution_console, choice);
+        self.resolution_override.set(choice);
+        (self.resolution_changed)(choice);
+        if factor != self.resolution.get() {
+            self.resolution.set(factor);
+            self.send(&AppMsg::SetOption {
+                key: RESOLUTION_OPTION.into(),
+                value: factor.to_string(),
+            });
+        }
         for window in &self.windows {
-            window.set_resolution(i32::from(next));
+            window.set_resolution(i32::from(factor));
+            window.set_resolution_override(choice.is_some());
+        }
+    }
+
+    /// Forgets this game's own resolution choice and applies the console's factor, so the
+    /// game resumes at the setting the console has.
+    fn use_console_resolution(&self) {
+        if self.resolution_supported {
+            self.choose_resolution(None);
         }
     }
 
@@ -1541,11 +1613,26 @@ pub fn launch(
 ) -> anyhow::Result<RunningGame> {
     let hardcore = opts.achievements.as_ref().is_some_and(|a| a.hardcore);
     let tracks_achievements = opts.achievements.is_some();
-    // The pause menu's resolution stepper exists only for the core that applies it at runtime;
-    // the launched value comes from the saved core options, so it shows what the game runs at.
+    // The pause menu's resolution stepper exists only for the core that applies it at runtime.
+    // The game starts at its own saved factor when it has a valid one, else at the console's;
+    // both the normal launch and a graphics fallback relaunch come through here.
     let resolution_supported =
         opts.core.file_stem().and_then(|s| s.to_str()) == Some(RESOLUTION_CORE);
-    let resolution = launched_resolution(&opts.options);
+    let resolution_console = launched_resolution(&opts.options);
+    let resolution_override = opts
+        .resolution_override
+        .filter(|v| (RESOLUTION_MIN..=RESOLUTION_MAX).contains(v));
+    let resolution = effective_resolution(resolution_console, resolution_override);
+    let mut options = opts.options;
+    if resolution_supported {
+        if let Some(choice) = resolution_override {
+            if let Some(entry) = options.iter_mut().find(|(key, _)| key == RESOLUTION_OPTION) {
+                entry.1 = choice.to_string();
+            } else {
+                options.push((RESOLUTION_OPTION.into(), choice.to_string()));
+            }
+        }
+    }
     let cfg = SessionConfig {
         title: opts.title.clone(),
         runner: paths::runner_exe()?,
@@ -1558,7 +1645,7 @@ pub fn launch(
         vulkan: opts.vulkan,
         install_system: opts.install_system,
         load_slot: opts.load_slot,
-        options: opts.options,
+        options,
         volume: opts.prefs.volume,
         auto_state: opts.auto_state,
     };
@@ -1600,6 +1687,7 @@ pub fn launch(
         window.set_volume(i32::from(opts.prefs.volume));
         window.set_resolution_supported(resolution_supported);
         window.set_resolution(i32::from(resolution));
+        window.set_resolution_override(resolution_override.is_some());
     }
 
     let finished = Rc::new(Cell::new(false));
@@ -1688,6 +1776,9 @@ pub fn launch(
             hardcore: Cell::new(hardcore),
             states,
             resolution: Cell::new(resolution),
+            resolution_console,
+            resolution_override: Cell::new(resolution_override),
+            resolution_changed: opts.resolution_changed,
             resolution_supported,
             states_dir: opts.states_dir.clone(),
             slots_open: Cell::new(false),
@@ -2227,6 +2318,10 @@ fn wire(window: &GameWindow, game: &Rc<Game>) {
         let with = with.clone();
         move |delta| with(&|g| g.step_resolution(delta))
     });
+    window.on_use_console_resolution({
+        let with = with.clone();
+        move || with(&|g| g.use_console_resolution())
+    });
     window.on_toggle_fullscreen({
         let with = with.clone();
         move || with(&|g| g.toggle_fullscreen())
@@ -2653,6 +2748,57 @@ mod tests {
             launched_resolution(&[("citra_resolution_factor".into(), "99".into())]),
             5,
             "clamped to the stepper's range"
+        );
+    }
+
+    #[test]
+    fn a_game_starts_at_its_own_resolution_only_when_the_saved_one_is_valid() {
+        assert_eq!(
+            effective_resolution(2, None),
+            2,
+            "no choice: the console's setting"
+        );
+        assert_eq!(effective_resolution(2, Some(3)), 3);
+        assert_eq!(
+            effective_resolution(2, Some(2)),
+            2,
+            "an explicit choice equal to the console's still applies"
+        );
+        assert_eq!(
+            effective_resolution(2, Some(0)),
+            2,
+            "a historical invalid value falls back to the console's"
+        );
+        assert_eq!(effective_resolution(2, Some(9)), 2);
+        assert_eq!(effective_resolution(5, Some(1)), 1);
+    }
+
+    #[test]
+    fn the_resolution_rows_follow_the_ports_and_disc_and_the_menu_walks_them_in_order() {
+        assert_eq!(resolution_rows(false, 2, None), (None, None));
+        assert_eq!(resolution_rows(true, 2, None), (Some(13), Some(14)));
+        assert_eq!(
+            resolution_rows(
+                true,
+                2,
+                Some(Discs {
+                    count: 2,
+                    current: 0
+                })
+            ),
+            (Some(14), Some(15)),
+            "the stepper comes after the disc row"
+        );
+        assert_eq!(resolution_rows(true, 0, None), (Some(11), Some(12)));
+        // ports 2 + disc + the two resolution rows + quit
+        let items = MENU_PORTS_START + 2 + 1 + 2 + 1;
+        assert_eq!(menu_move(13, input::DOWN, items), Some(14));
+        assert_eq!(menu_move(14, input::DOWN, items), Some(15));
+        assert_eq!(menu_move(14, input::UP, items), Some(13));
+        assert_eq!(
+            menu_move(14, input::LEFT, items),
+            None,
+            "the console-setting row does not step the factor"
         );
     }
 }

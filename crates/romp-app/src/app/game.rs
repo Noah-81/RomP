@@ -1593,6 +1593,33 @@ impl Controller {
             achievements,
             look: Some(self.look_options(&detail.platform_slug)),
             smoke: None,
+            // Azahar only: the game starts at its own saved factor when it has a valid one,
+            // else at the console's; a graphics fallback relaunch reads it again here.
+            resolution_override: (core.id == "azahar")
+                .then(|| {
+                    let store = self.shared.store.lock().unwrap();
+                    let server = store.get("server").unwrap_or_default();
+                    store.resolution_override(&server, detail.id)
+                })
+                .flatten(),
+            resolution_changed: {
+                let store = self.shared.store.clone();
+                let server = self
+                    .shared
+                    .store
+                    .lock()
+                    .unwrap()
+                    .get("server")
+                    .unwrap_or_default();
+                let id = detail.id;
+                Box::new(move |choice| {
+                    let store = store.lock().unwrap();
+                    match choice {
+                        Some(factor) => store.set_resolution_override(&server, id, factor),
+                        None => store.clear_resolution_override(&server, id),
+                    }
+                })
+            },
             screenshot_taken: {
                 let id = detail.id;
                 Box::new(move |path| {

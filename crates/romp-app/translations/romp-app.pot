@@ -1018,6 +1018,15 @@ msgstr ""
 msgid "Internal resolution"
 msgstr ""
 
+#. from, even when both factors are the same number.
+#: crates/romp-app/ui/game.slint
+msgid "console setting"
+msgstr ""
+
+#: crates/romp-app/ui/game.slint
+msgid "Use the console setting"
+msgstr ""
+
 #: crates/romp-app/ui/game.slint
 msgid "Quit game"
 msgstr ""
