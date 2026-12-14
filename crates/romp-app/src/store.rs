@@ -202,6 +202,11 @@ fn library_folder_key(server: &str) -> String {
     format!("library_folder:{}", crate::paths::server_key(server))
 }
 
+/// The kv key of a game's own internal resolution factor, on the server RomM calls `server`.
+fn resolution_override_key(server: &str, rom_id: i64) -> String {
+    format!("resolution:{}:{}", crate::paths::server_key(server), rom_id)
+}
+
 impl Store {
     pub fn open(path: &Path) -> rusqlite::Result<Self> {
         if let Some(dir) = path.parent() {
@@ -820,6 +825,27 @@ impl Store {
         self.get(&library_folder_key(server)).map(PathBuf::from)
     }
 
+    /// The internal resolution factor chosen for one game on one server, when the saved value
+    /// is one the pause menu can apply; any other saved value counts as no choice at all.
+    pub fn resolution_override(&self, server: &str, rom_id: i64) -> Option<u8> {
+        self.get(&resolution_override_key(server, rom_id))
+            .and_then(|v| v.parse::<u8>().ok())
+            .filter(|v| (crate::play::RESOLUTION_MIN..=crate::play::RESOLUTION_MAX).contains(v))
+    }
+
+    /// Remembers the internal resolution factor chosen for one game on one server.
+    pub fn set_resolution_override(&self, server: &str, rom_id: i64, factor: u8) {
+        self.set(
+            &resolution_override_key(server, rom_id),
+            &factor.to_string(),
+        );
+    }
+
+    /// Forgets the per-game resolution choice, so the game follows the console's setting again.
+    pub fn clear_resolution_override(&self, server: &str, rom_id: i64) {
+        self.remove(&resolution_override_key(server, rom_id));
+    }
+
     /// Sets or clears RomM's library folder for a server. Games recorded as being in the folder
     /// it was before are no longer anywhere, until they're looked for again.
     pub fn set_library_folder(&self, server: &str, folder: Option<&Path>) {
@@ -1434,6 +1460,66 @@ mod tests {
         assert_eq!(s.get("server").as_deref(), Some("http://b/"));
         s.remove("server");
         assert_eq!(s.get("server"), None);
+    }
+
+    #[test]
+    fn a_resolution_override_is_kept_per_server_and_game_until_forgotten() {
+        let s = Store::open_in_memory().unwrap();
+        let a = "http://a.example/";
+        let b = "http://b.example";
+        assert_eq!(
+            s.resolution_override(a, 7),
+            None,
+            "no preference by default"
+        );
+        s.set_resolution_override(a, 7, 3);
+        assert_eq!(s.resolution_override(a, 7), Some(3));
+        assert_eq!(s.resolution_override(a, 8), None, "another game has none");
+        assert_eq!(
+            s.resolution_override(b, 7),
+            None,
+            "the same ROM id on another server has none"
+        );
+        s.set_resolution_override(b, 7, 5);
+        assert_eq!(s.resolution_override(b, 7), Some(5));
+        assert_eq!(s.resolution_override(a, 7), Some(3));
+        s.clear_resolution_override(a, 7);
+        assert_eq!(s.resolution_override(a, 7), None, "the choice is forgotten");
+        assert_eq!(s.resolution_override(b, 7), Some(5));
+    }
+
+    #[test]
+    fn an_invalid_saved_resolution_counts_as_no_choice() {
+        let s = Store::open_in_memory().unwrap();
+        let server = "http://a.example";
+        let key = format!("resolution:{}:42", crate::paths::server_key(server));
+        for raw in ["0", "6", "99", "-1", "wide", ""] {
+            s.set(&key, raw);
+            assert_eq!(
+                s.resolution_override(server, 42),
+                None,
+                "a historical value of {raw:?} is not a choice"
+            );
+        }
+        s.set(&key, "1");
+        assert_eq!(s.resolution_override(server, 42), Some(1));
+        s.set(&key, "5");
+        assert_eq!(s.resolution_override(server, 42), Some(5));
+    }
+
+    #[test]
+    fn reopening_the_store_keeps_resolution_overrides() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("c.db");
+        Store::open(&path)
+            .unwrap()
+            .set_resolution_override("http://a.example", 7, 4);
+        assert_eq!(
+            Store::open(&path)
+                .unwrap()
+                .resolution_override("http://a.example", 7),
+            Some(4)
+        );
     }
 
     #[test]

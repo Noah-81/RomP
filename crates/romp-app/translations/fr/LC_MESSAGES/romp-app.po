@@ -947,6 +947,14 @@ msgid "Internal resolution"
 msgstr "Résolution interne"
 
 #: crates/romp-app/ui/game.slint
+msgid "console setting"
+msgstr "réglage de la console"
+
+#: crates/romp-app/ui/game.slint
+msgid "Use the console setting"
+msgstr "Utiliser le réglage de la console"
+
+#: crates/romp-app/ui/game.slint
 msgid "Quit game"
 msgstr "Quitter la partie"
 
@@ -1018,3 +1026,27 @@ msgstr "À retirer"
 #: app.slint
 msgid "Rompagnons is based on RomP by Beshr Kayali Reinholdsson (https://github.com/RompEmu/RomP), under the GPL-3.0 license."
 msgstr "Rompagnons est basé sur RomP de Beshr Kayali Reinholdsson (https://github.com/RompEmu/RomP), sous licence GPL-3.0."
+
+#: crates/romp-app/ui/game.slint
+msgid "Configure keys…"
+msgstr "Configurer les touches…"
+
+#: crates/romp-app/ui/game.slint
+msgid "Key bindings · {}"
+msgstr "Touches · {}"
+
+#: crates/romp-app/ui/game.slint
+msgid "Game keyboard"
+msgstr "Clavier de jeu"
+
+#: crates/romp-app/ui/game.slint
+msgid "Press a key…"
+msgstr "Appuie sur une touche…"
+
+#: crates/romp-app/ui/game.slint
+msgid ""
+"Esc cancels a capture, then closes this panel. Changes apply as soon as you "
+"resume."
+msgstr ""
+"Échap annule la capture, puis ferme ce panneau. Les changements s'appliquent "
+"dès la reprise."
