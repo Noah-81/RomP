@@ -459,10 +459,11 @@ enum KeyTarget {
 }
 
 /// What a key press does while the key panel is open: captured for the waiting row,
-/// swallowed so it never reaches the game, cancelled with Esc, or left to the menu.
+/// swallowed, cancelled with Esc, left to the panel navigation, or passed to the game.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum KeyHandling {
     Pass,
+    NavigatePanel,
     Capture,
     Cancel,
     Swallow,
@@ -494,7 +495,7 @@ fn key_handling(
     match waiting {
         Some(_) if pressed && !repeat => KeyHandling::Capture,
         Some(_) => KeyHandling::Swallow,
-        None => KeyHandling::Pass,
+        None => KeyHandling::NavigatePanel,
     }
 }
 
@@ -1798,6 +1799,7 @@ impl Game {
             repeat,
         ) {
             KeyHandling::Pass => {}
+            KeyHandling::NavigatePanel => return false,
             KeyHandling::Capture => {
                 if capture_refuses(text, mods) {
                     self.refresh_keys(Some(&tr!(
@@ -3161,14 +3163,14 @@ mod tests {
             key_handling(true, waiting, &esc, true, true),
             KeyHandling::Swallow
         );
-        // Panel open but no row waiting: Esc cancels (closes the panel), others pass to the menu.
+        // With no capture pending, navigation stays in the panel and Esc closes it.
         assert_eq!(
             key_handling(true, None, &esc, true, false),
             KeyHandling::Cancel
         );
         assert_eq!(
             key_handling(true, None, "x", true, false),
-            KeyHandling::Pass
+            KeyHandling::NavigatePanel
         );
     }
 

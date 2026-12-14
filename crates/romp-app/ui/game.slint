@@ -502,8 +502,8 @@ component KeysPanel inherits Rectangle {
     background: Theme.scrim;
     TouchArea { }
     Rectangle {
-        width: 480px;
-        height: min(parent.height - 64px, 560px);
+        width: min(parent.width - 24px, 480px);
+        height: min(parent.height - 24px, 560px);
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
         background: Theme.surface-raised;
