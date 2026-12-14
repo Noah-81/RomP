@@ -1759,3 +1759,7 @@ msgstr "Appuie sur une touche. Échap annule."
 #: crates/romp-app/src/play.rs
 msgid "Pick a row, then press its new key. Esc closes this panel."
 msgstr "Choisis une ligne, puis appuie sur sa nouvelle touche. Échap ferme ce panneau."
+
+#: crates/romp-app/src/play.rs
+msgid "That combination closes the game. Choose a different key."
+msgstr "Cette combinaison ferme le jeu. Choisis une autre touche."

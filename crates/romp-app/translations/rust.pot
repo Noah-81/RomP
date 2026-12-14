@@ -1699,6 +1699,10 @@ msgid "Port {}"
 msgstr ""
 
 #: crates/romp-app/src/play.rs
+msgid "That combination closes the game. Choose a different key."
+msgstr ""
+
+#: crates/romp-app/src/play.rs
 msgid "Not started yet"
 msgstr ""
 

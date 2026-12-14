@@ -468,6 +468,12 @@ enum KeyHandling {
     Swallow,
 }
 
+/// While the panel captures a key, a window-closing combination is refused rather than
+/// captured: it would both quit the game and be saved as an unusable shortcut.
+fn capture_refuses(text: &str, mods: crate::mapping::Mods) -> bool {
+    closes_window(text, mods)
+}
+
 fn key_handling(
     keys_open: bool,
     waiting: Option<KeyTarget>,
@@ -1780,6 +1786,39 @@ impl Game {
     }
 
     fn key(&self, text: &str, mods: crate::mapping::Mods, pressed: bool, repeat: bool) -> bool {
+        // The key panel gets the key before anything else while it is open: a captured key
+        // never reaches the game, Esc cancels the capture or closes the panel (leaving the
+        // menu open), and a window-closing combination during a capture is refused instead
+        // of quitting the game or being saved as a shortcut.
+        match key_handling(
+            self.keys_open.get(),
+            self.keys_waiting.get(),
+            text,
+            pressed,
+            repeat,
+        ) {
+            KeyHandling::Pass => {}
+            KeyHandling::Capture => {
+                if capture_refuses(text, mods) {
+                    self.refresh_keys(Some(&tr!(
+                        "That combination closes the game. Choose a different key."
+                    )));
+                } else {
+                    self.capture_key(text, mods);
+                }
+                return true;
+            }
+            KeyHandling::Cancel => {
+                if self.keys_waiting.get().is_some() {
+                    self.keys_waiting.set(None);
+                    self.refresh_keys(None);
+                } else {
+                    self.close_keys();
+                }
+                return true;
+            }
+            KeyHandling::Swallow => return true,
+        }
         if closes_window(text, mods) {
             if pressed && !repeat {
                 (self.finish)();
@@ -1797,33 +1836,6 @@ impl Game {
             if !self.menu_open.get() {
                 return self.paused.get() || self.computer_key(text, pressed, repeat);
             }
-        }
-        // The key panel captures for its waiting row; the captured key never reaches the
-        // game, and Esc cancels the capture or closes the panel, leaving the menu open.
-        match key_handling(
-            self.keys_open.get(),
-            self.keys_waiting.get(),
-            text,
-            pressed,
-            repeat,
-        ) {
-            KeyHandling::Pass => {}
-            KeyHandling::Capture => {
-                if pressed {
-                    self.capture_key(text, mods);
-                }
-                return true;
-            }
-            KeyHandling::Cancel => {
-                if self.keys_waiting.get().is_some() {
-                    self.keys_waiting.set(None);
-                    self.refresh_keys(None);
-                } else {
-                    self.close_keys();
-                }
-                return true;
-            }
-            KeyHandling::Swallow => return true,
         }
         let mappings = self.mappings.borrow();
         let action = map_key(text, mods, &mappings);
@@ -3206,6 +3218,28 @@ mod tests {
         assert_eq!(
             reloaded.key_for(input::B),
             Mappings::default().key_for(input::B)
+        );
+    }
+
+    #[test]
+    fn a_window_closing_combination_is_refused_during_a_capture_not_captured() {
+        let mods = |ctrl| crate::mapping::Mods {
+            ctrl,
+            ..Default::default()
+        };
+        // The panel decides before closes_window runs: the press is a capture...
+        assert_eq!(
+            key_handling(true, Some(KeyTarget::Button(input::A)), "w", true, false),
+            KeyHandling::Capture
+        );
+        // ...and that capture is refused, so the game is not quit and nothing is saved.
+        assert!(capture_refuses("w", mods(true)));
+        assert!(capture_refuses("\u{17}", mods(true)));
+        assert!(!capture_refuses("w", mods(false)), "plain W is a game key");
+        // A release of such a combination is only swallowed, never a close.
+        assert_eq!(
+            key_handling(true, Some(KeyTarget::Button(input::A)), "w", false, false),
+            KeyHandling::Swallow
         );
     }
 
