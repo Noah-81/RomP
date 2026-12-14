@@ -22,6 +22,10 @@ const FAKE08_ASSET: &str = "fake08_libretro-linux-x86_64.zip";
 /// (with romp_read_memory/romp_title_id) for Windows and Linux x86_64. macOS keeps the
 /// buildbot core, without live tracking. Pinned to one release so a new core never reaches
 /// installed builds unannounced: each Rompagnons build ships with the core it was tested with.
+#[cfg(all(
+    target_arch = "x86_64",
+    any(target_os = "windows", target_os = "linux")
+))]
 pub const AZAHAR_RELEASE: &str =
     "https://github.com/Noah-81/azahar-romp/releases/download/v2127.1-romp3";
 #[cfg(windows)]
@@ -1271,6 +1275,10 @@ mod tests {
     }
 
     /// This computer's Azahar asset name, where Rompagnons publishes its own build.
+    #[cfg(all(
+        target_arch = "x86_64",
+        any(target_os = "windows", target_os = "linux")
+    ))]
     fn azahar_asset() -> &'static str {
         if cfg!(windows) {
             "azahar_libretro.dll.zip"
@@ -1289,23 +1297,33 @@ mod tests {
             (azahar.id, azahar.lib, azahar.jit),
             ("azahar", "azahar_libretro", true)
         );
-        if cfg!(all(
+        #[cfg(all(
             target_arch = "x86_64",
             any(target_os = "windows", target_os = "linux")
-        )) {
+        ))]
+        {
             assert_eq!(download_base(azahar), AZAHAR_RELEASE);
             assert_eq!(released(azahar), Some((AZAHAR_RELEASE, azahar_asset())));
             assert_eq!(
                 core_url("https://x", azahar),
                 format!("https://x/{}", azahar_asset())
             );
-        } else {
+        }
+        #[cfg(not(all(
+            target_arch = "x86_64",
+            any(target_os = "windows", target_os = "linux")
+        )))]
+        {
             // Elsewhere (macOS), the buildbot core stays, without live tracking.
             assert_eq!(download_base(azahar), BUILDBOT);
             assert!(released(azahar).is_none());
         }
     }
 
+    #[cfg(all(
+        target_arch = "x86_64",
+        any(target_os = "windows", target_os = "linux")
+    ))]
     async fn azahar_release(zip: Vec<u8>, checksum: String) -> MockServer {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
