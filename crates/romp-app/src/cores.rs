@@ -855,7 +855,7 @@ impl Cores {
                     serde_json::from_slice(&std::fs::read(dir.join("manifest.json")).ok()?).ok()?;
                 let verified =
                     sha256_hex(&std::fs::read(dir.join(&manifest.file)).ok()?) == manifest.sha256;
-                verified.then(|| (core, manifest.version))
+                verified.then_some((core, manifest.version))
             })
             .collect()
     }

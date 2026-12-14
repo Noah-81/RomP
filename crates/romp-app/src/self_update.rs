@@ -313,7 +313,7 @@ fn install_windows(
     let mut wanted: Vec<String> = WINDOWS_EXES
         .iter()
         .filter(|exe| top.join(exe).is_file() || dir.join(exe).is_file())
-        .map(|exe| exe.to_string())
+        .map(ToString::to_string)
         .collect();
     if let Some(name) = running {
         if dir.join(name).is_file() && !wanted.iter().any(|n| n == name) {
@@ -902,7 +902,7 @@ mod tests {
                 "-algorithm".as_ref(),
                 "ed25519".as_ref(),
                 "-out".as_ref(),
-                &key.as_os_str(),
+                key.as_os_str(),
             ],
         );
         std::fs::write(&file, b"signed by openssl").unwrap();
@@ -913,11 +913,11 @@ mod tests {
                 "-sign".as_ref(),
                 "-rawin".as_ref(),
                 "-inkey".as_ref(),
-                &key.as_os_str(),
+                key.as_os_str(),
                 "-in".as_ref(),
-                &file.as_os_str(),
+                file.as_os_str(),
                 "-out".as_ref(),
-                &sig.as_os_str(),
+                sig.as_os_str(),
             ],
         );
         // The raw public key is the last 32 bytes of the DER SubjectPublicKeyInfo.
@@ -927,12 +927,12 @@ mod tests {
             &[
                 "pkey".as_ref(),
                 "-in".as_ref(),
-                &key.as_os_str(),
+                key.as_os_str(),
                 "-pubout".as_ref(),
                 "-outform".as_ref(),
                 "DER".as_ref(),
                 "-out".as_ref(),
-                &der.as_os_str(),
+                der.as_os_str(),
             ],
         );
         let der = std::fs::read(&der).unwrap();
@@ -1302,7 +1302,7 @@ mod tests {
         let dir_a = dir.path().join("a");
         let old_a = old.join("a");
         let done = [(new_a.as_path(), dir_a.as_path(), Some(old_a), true)];
-        let cause = std::io::Error::new(std::io::ErrorKind::Other, "boom");
+        let cause = std::io::Error::other("boom");
         let err = rollback(&done, &old, cause);
         std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert!(err.contains("undoing it failed"), "{err}");
