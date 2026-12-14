@@ -1613,11 +1613,10 @@ impl Controller {
                 let id = detail.id;
                 Box::new(move |choice| {
                     let store = store.lock().unwrap();
-                    match choice {
-                        Some(factor) => {
-                            store.set_resolution_override(&resolution_server, id, factor)
-                        }
-                        None => store.clear_resolution_override(&resolution_server, id),
+                    if let Some(factor) = choice {
+                        store.set_resolution_override(&resolution_server, id, factor);
+                    } else {
+                        store.clear_resolution_override(&resolution_server, id);
                     }
                 })
             },
