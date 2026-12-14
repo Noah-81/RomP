@@ -4,6 +4,24 @@ typ = "typ"
 UE = "UE"
 UPDAT = "UPDAT"
 updat = "updat"
+# Rompagnons is written in French as well as English: these French words in the UI text,
+# comments and identifiers are not typos.
+adresse = "adresse"
+ADRESSE = "ADRESSE"
+Avance = "Avance"
+candidat = "candidat"
+contributeurs = "contributeurs"
+copie = "copie"
+installe = "installe"
+ot = "ot"
+pointeur = "pointeur"
+projet = "projet"
+projets = "projets"
+raison = "raison"
+remplace = "remplace"
+seconde = "seconde"
+sur = "sur"
+verifie = "verifie"
 
 [files]
 extend-exclude = ["*.png", "*.ico", "LICENSE", "crates/romp-cheevos/rcheevos", "crates/romp-cheevos/libretro", "crates/romp-app/shaders", "crates/romp-app/translations/*/"]

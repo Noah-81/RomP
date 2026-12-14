@@ -19,6 +19,9 @@ permissions: {}
 
 jobs:
   sync:
+    # Crowdin credentials live only on the upstream repository: never run this on a fork,
+    # where the sync would fail for lack of a token.
+    if: github.repository == 'RompEmu/RomP'
     runs-on: ubuntu-latest
     permissions:
       contents: write

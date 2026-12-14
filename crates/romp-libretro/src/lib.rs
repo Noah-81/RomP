@@ -1056,7 +1056,7 @@ unsafe extern "C" fn env_trampoline(cmd: c_uint, data: *mut c_void) -> bool {
                 return false;
             }
             unsafe {
-                *(data as *mut bool) = FAST_FORWARDING.load(std::sync::atomic::Ordering::Relaxed)
+                *(data as *mut bool) = FAST_FORWARDING.load(std::sync::atomic::Ordering::Relaxed);
             };
             true
         }
