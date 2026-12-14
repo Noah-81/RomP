@@ -427,11 +427,9 @@ impl Watch {
             return None;
         }
         let zone = u16::from_le_bytes(zone);
-        let Some(opening) = self.encounters_3ds.opening.clone() else {
-            return None;
-        };
+        let opening = self.encounters_3ds.opening.clone()?;
         let key = (zone, opening.clone());
-        let previous = std::mem::replace(&mut self.encounters_3ds.candidate, Some(key.clone()));
+        let previous = self.encounters_3ds.candidate.replace(key.clone());
         if previous != Some(key) {
             return None;
         }
@@ -475,7 +473,9 @@ impl Battle<'_> {
         if self.opponent[4..6] != [0, 0]
             || self
                 .team
-                .chunks_exact(GEN4_RECORD_SIZE)
+                .as_chunks::<GEN4_RECORD_SIZE>()
+                .0
+                .iter()
                 .any(|p| p[4..6] != [0, 0])
         {
             return None;
@@ -639,8 +639,10 @@ fn valid_pk67(record: &[u8]) -> bool {
         return false;
     };
     let sum = data
-        .chunks_exact(2)
-        .map(|w| u16::from_le_bytes(w.try_into().unwrap()))
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|w| u16::from_le_bytes(*w))
         .fold(0u16, u16::wrapping_add);
     sum == u16::from_le_bytes(record[6..8].try_into().unwrap())
 }
@@ -665,9 +667,14 @@ fn decrypt_pk67_data(record: &[u8]) -> Option<[u8; PK67_BLOCK - 8]> {
 /// both seeded with the encryption constant (PKHeX PokeCrypto, Atelier gen4.chiffrer).
 fn xor_keystream(out: &mut [u8], seed: u32, input: &[u8]) {
     let mut seed = seed;
-    for (chunk, src) in out.chunks_exact_mut(2).zip(input.chunks_exact(2)) {
+    for (chunk, src) in out
+        .as_chunks_mut::<2>()
+        .0
+        .iter_mut()
+        .zip(input.as_chunks::<2>().0.iter())
+    {
         seed = seed.wrapping_mul(0x41C64E6D).wrapping_add(0x6073);
-        let word = u16::from_le_bytes([src[0], src[1]]) ^ (seed >> 16) as u16;
+        let word = u16::from_le_bytes(*src) ^ (seed >> 16) as u16;
         chunk.copy_from_slice(&word.to_le_bytes());
     }
 }
@@ -739,17 +746,14 @@ fn battle_hp_3ds(
         }
     }
     let mut patched = team.to_vec();
-    for (index, record) in team.chunks_exact(PK67_SIZE).enumerate() {
+    for (index, record) in team.as_chunks::<PK67_SIZE>().0.iter().enumerate() {
         let data = decrypt_pk67_data(record)?;
         let species = u16::from_le_bytes(data[..2].try_into().unwrap());
         let mut stats = decrypt_pk67_stats(record)?;
         let level = stats[4];
-        let Some(&(_, _, hp, max_hp)) = battlers
+        let &(_, _, hp, max_hp) = battlers
             .iter()
-            .find(|&&(s, l, _, _)| s == species && l == level)
-        else {
-            return None;
-        };
+            .find(|&&(s, l, _, _)| s == species && l == level)?;
         if hp > max_hp {
             return None;
         }
@@ -764,7 +768,7 @@ fn battle_hp_3ds(
 }
 
 /// The team's records at `start` (count at `start - 4`), when the count still fits.
-fn detected_team<'a>(ram: &'a [u8], gen: u8, start: u32) -> Option<&'a [u8]> {
+fn detected_team(ram: &[u8], gen: u8, start: u32) -> Option<&[u8]> {
     let ram = ram.get(..RAM_SIZE)?;
     let count = usize::from(*ram.get(start.checked_sub(4)? as usize)?);
     if !(1..=6).contains(&count) {
@@ -796,9 +800,9 @@ fn valid_record(record: &[u8]) -> bool {
     let checksum = u16::from_le_bytes([record[6], record[7]]);
     let mut seed = u32::from(checksum);
     let mut sum = 0u16;
-    for chunk in record[8..136].chunks_exact(2) {
+    for chunk in record[8..136].as_chunks::<2>().0 {
         seed = seed.wrapping_mul(0x41C64E6D).wrapping_add(0x6073);
-        let word = u16::from_le_bytes([chunk[0], chunk[1]]) ^ (seed >> 16) as u16;
+        let word = u16::from_le_bytes(*chunk) ^ (seed >> 16) as u16;
         sum = sum.wrapping_add(word);
     }
     sum == checksum
@@ -899,12 +903,11 @@ fn gen5_battle_hp(ram: &[u8], layout: NuzlockeLayout, team: &[u8]) -> Option<Vec
             return None;
         }
         let pid = word(ram, src as u32)?;
-        let Some(index) = team
-            .chunks_exact(GEN5_RECORD_SIZE)
-            .position(|record| record[..4] == pid.to_le_bytes())
-        else {
-            return None;
-        };
+        let index = team
+            .as_chunks::<GEN5_RECORD_SIZE>()
+            .0
+            .iter()
+            .position(|record| record[..4] == pid.to_le_bytes())?;
         let record = &mut patched[index * GEN5_RECORD_SIZE..(index + 1) * GEN5_RECORD_SIZE];
         xor_tail(record, pid);
         record[0x8E..0x90].copy_from_slice(&hp.to_le_bytes());
@@ -939,7 +942,9 @@ fn gen5_wild<'a>(
     let player_pk5 = word(ram, player_bmon)?.checked_sub(RAM_BASE)?;
     let pid = word(ram, player_pk5)?;
     if !team
-        .chunks_exact(GEN5_RECORD_SIZE)
+        .as_chunks::<GEN5_RECORD_SIZE>()
+        .0
+        .iter()
         .any(|record| record[..4] == pid.to_le_bytes())
     {
         return None;
@@ -1001,7 +1006,9 @@ fn wild_battle_3ds(
     let max_species = if game.gen >= 7 { 807 } else { 721 };
     let mut by_slot: BTreeMap<u8, NuzlockeAdversaire> = BTreeMap::new();
     let party: Vec<_> = team
-        .chunks_exact(PK67_SIZE)
+        .as_chunks::<PK67_SIZE>()
+        .0
+        .iter()
         .filter_map(|record| {
             let data = decrypt_pk67_data(record)?;
             let stats = decrypt_pk67_stats(record)?;
@@ -1054,9 +1061,9 @@ fn wild_battle_3ds(
 /// operation is symmetric, so the same call decrypts and re-encrypts.
 fn xor_tail(record: &mut [u8], pid: u32) {
     let mut seed = pid;
-    for chunk in record[0x88..].chunks_exact_mut(2) {
+    for chunk in record[0x88..].as_chunks_mut::<2>().0 {
         seed = seed.wrapping_mul(0x41C64E6D).wrapping_add(0x6073);
-        let plain = u16::from_le_bytes([chunk[0], chunk[1]]) ^ (seed >> 16) as u16;
+        let plain = u16::from_le_bytes(*chunk) ^ (seed >> 16) as u16;
         chunk.copy_from_slice(&plain.to_le_bytes());
     }
 }
@@ -1078,7 +1085,9 @@ fn battle_team<'a>(
     let battle = ram.get(start..)?.get(..team.len())?;
     // Same readiness check as the Atelier player. The lead can move to another slot in battle.
     let lead_present = battle
-        .chunks_exact(GEN4_RECORD_SIZE)
+        .as_chunks::<GEN4_RECORD_SIZE>()
+        .0
+        .iter()
         .any(|record| record[..4] == team[..4]);
     (lead_present && word(opponent, 0)? != 0).then_some(Battle {
         base,
@@ -1091,6 +1100,8 @@ fn battle_team<'a>(
 mod tests {
     use super::*;
     use romp_proto::msg::NuzlockeBattle3ds;
+
+    type BattleFixture = (u16, u16, u16, u8, u8);
 
     #[test]
     fn reads_platinum_team_and_posts_only_changes() {
@@ -1240,14 +1251,16 @@ mod tests {
             *byte = (i as u8).wrapping_mul(31).wrapping_add(5);
         }
         let sum = record[8..136]
-            .chunks_exact(2)
-            .map(|w| u16::from_le_bytes([w[0], w[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|w| u16::from_le_bytes(*w))
             .fold(0u16, u16::wrapping_add);
         record[6..8].copy_from_slice(&sum.to_le_bytes());
         let mut seed = u32::from(sum);
-        for chunk in record[8..136].chunks_exact_mut(2) {
+        for chunk in record[8..136].as_chunks_mut::<2>().0 {
             seed = seed.wrapping_mul(0x41C64E6D).wrapping_add(0x6073);
-            let plain = u16::from_le_bytes([chunk[0], chunk[1]]);
+            let plain = u16::from_le_bytes(*chunk);
             chunk.copy_from_slice(&(plain ^ (seed >> 16) as u16).to_le_bytes());
         }
         record
@@ -1697,11 +1710,7 @@ mod tests {
 
     /// Un combat sauvage Gen 6 sur la base sauvage de Y : un adversaire à l'emplacement
     /// 12, la zone plantée à ZONE_Y. Le watch est neuf, le premier update pose le candidat.
-    fn watch_gen6_wild(
-        mem: &mut Test3ds,
-        blocs: &[Option<(u16, u16, u16, u8, u8)>],
-        zone: u16,
-    ) -> Watch {
+    fn watch_gen6_wild(mem: &mut Test3ds, blocs: &[Option<BattleFixture>], zone: u16) -> Watch {
         mem.plant(BASE_SAUVAGE_Y, &battle_region(580, blocs));
         mem.plant(ZONE_Y, &zone.to_le_bytes());
         Watch::new_3ds(layouts_3ds_battle(
@@ -1718,7 +1727,7 @@ mod tests {
         let record = make_pk67(0x1111_2222, 650, 6, 21, 21);
         let mut mem = Test3ds::new(0x0004_0000_0005_5E00);
         plant_3ds_party(&mut mem, ADRESSE_Y, &[&record]);
-        let mut blocs: Vec<Option<(u16, u16, u16, u8, u8)>> = vec![None; 12];
+        let mut blocs: Vec<Option<BattleFixture>> = vec![None; 12];
         blocs[0] = Some((650, 21, 21, 6, 0)); // joueur
         blocs[1] = Some((16, 10, 12, 3, 12)); // Roucool sauvage, emplacement 12
         let mut watch = watch_gen6_wild(&mut mem, &blocs, 259);
@@ -1780,7 +1789,7 @@ mod tests {
         let record = make_pk67(0x1111_2222, 650, 6, 21, 21);
         let mut mem = Test3ds::new(0x0004_0000_0005_5E00);
         plant_3ds_party(&mut mem, ADRESSE_Y, &[&record]);
-        let mut blocs: Vec<Option<(u16, u16, u16, u8, u8)>> = vec![None; 12];
+        let mut blocs: Vec<Option<BattleFixture>> = vec![None; 12];
         blocs[0] = Some((650, 21, 21, 6, 0));
         for (i, espece) in (273u16..=277).enumerate() {
             blocs[i + 1] = Some((espece, 8, 10, 3, 12 + i as u8));
@@ -1808,7 +1817,7 @@ mod tests {
         plant_3ds_party(&mut mem, ADRESSE_Y, &[&record]);
         // Base sauvage vide, base dresseur remplie : aucun adversaire sauvage.
         mem.plant(BASE_SAUVAGE_Y, &battle_region(580, &[None; 12]));
-        let mut blocs: Vec<Option<(u16, u16, u16, u8, u8)>> = vec![None; 12];
+        let mut blocs: Vec<Option<BattleFixture>> = vec![None; 12];
         blocs[1] = Some((136, 10, 15, 4, 12));
         mem.plant(BASE_DRESSEUR_Y, &battle_region(580, &blocs));
         mem.plant(ZONE_Y, &259u16.to_le_bytes());
@@ -1825,11 +1834,7 @@ mod tests {
     }
 
     /// Un combat sauvage Gen 7 sur Lune : drapeau actif, type 0, base commune, zone à ZONE_Y.
-    fn watch_gen7_wild(
-        mem: &mut Test3ds,
-        blocs: &[Option<(u16, u16, u16, u8, u8)>],
-        zone: u16,
-    ) -> Watch {
+    fn watch_gen7_wild(mem: &mut Test3ds, blocs: &[Option<BattleFixture>], zone: u16) -> Watch {
         mem.plant(BASE_LUNE, &battle_region(816, blocs));
         mem.plant(DRAPEAU_LUNE, &[1]);
         mem.plant(TYPE_COMBAT_LUNE, &[0]);
@@ -1842,7 +1847,7 @@ mod tests {
         let record = make_pk67(0x5555_6666, 722, 5, 20, 20);
         let mut mem = Test3ds::new(0x0004_0000_0017_5E00);
         plant_3ds_party(&mut mem, ADRESSE_LUNE, &[&record]);
-        let mut blocs: Vec<Option<(u16, u16, u16, u8, u8)>> = vec![None; 24];
+        let mut blocs: Vec<Option<BattleFixture>> = vec![None; 24];
         blocs[0] = Some((722, 20, 20, 5, 0));
         blocs[12] = Some((300, 8, 12, 3, 12)); // premier sauvage (SOS)
         let mut watch = watch_gen7_wild(&mut mem, &blocs, 259);
@@ -1864,7 +1869,7 @@ mod tests {
         let record = make_pk67(0x5555_6666, 722, 5, 20, 20);
         let mut mem = Test3ds::new(0x0004_0000_0017_5E00);
         plant_3ds_party(&mut mem, ADRESSE_LUNE, &[&record]);
-        let mut blocs: Vec<Option<(u16, u16, u16, u8, u8)>> = vec![None; 24];
+        let mut blocs: Vec<Option<BattleFixture>> = vec![None; 24];
         blocs[0] = Some((722, 20, 20, 5, 0));
         blocs[12] = Some((300, 8, 12, 3, 12));
         let mut watch = watch_gen7_wild(&mut mem, &blocs, 259);
@@ -1885,7 +1890,7 @@ mod tests {
         let record = make_pk67(0x5555_6666, 722, 5, 20, 20);
         let mut mem = Test3ds::new(0x0004_0000_0017_5E00);
         plant_3ds_party(&mut mem, ADRESSE_LUNE, &[&record]);
-        let mut blocs: Vec<Option<(u16, u16, u16, u8, u8)>> = vec![None; 24];
+        let mut blocs: Vec<Option<BattleFixture>> = vec![None; 24];
         blocs[0] = Some((722, 20, 20, 5, 0));
         blocs[12] = Some((300, 8, 12, 3, 12));
         let mut watch = watch_gen7_wild(&mut mem, &blocs, 259);
@@ -1945,7 +1950,7 @@ mod tests {
         let record = make_pk67(0x1111_2222, 650, 6, 21, 21);
         let base_vide = battle_region(580, &[None; 12]);
         // Six adversaires valides : doute (une horde fait 5 au plus).
-        let mut blocs: Vec<Option<(u16, u16, u16, u8, u8)>> = vec![None; 12];
+        let mut blocs: Vec<Option<BattleFixture>> = vec![None; 12];
         blocs[0] = Some((650, 21, 21, 6, 0));
         for i in 0..6 {
             blocs[i + 1] = Some((273 + i as u16, 8, 10, 3, 12 + i as u8));
@@ -1960,7 +1965,7 @@ mod tests {
         plant_3ds_party(&mut mem, ADRESSE_Y, &[&record]);
         mem.plant(ZONE_Y, &259u16.to_le_bytes());
         // Espèce hors limites.
-        let mut doute: Vec<Option<(u16, u16, u16, u8, u8)>> = vec![None; 12];
+        let mut doute: Vec<Option<BattleFixture>> = vec![None; 12];
         doute[0] = blocs[0];
         doute[1] = Some((900, 8, 10, 3, 12));
         mem.plant(BASE_SAUVAGE_Y, &battle_region(580, &doute));
@@ -1975,7 +1980,7 @@ mod tests {
         mem.plant(
             BASE_SAUVAGE_Y,
             &battle_region(580, &{
-                let mut b: Vec<Option<(u16, u16, u16, u8, u8)>> = vec![None; 12];
+                let mut b: Vec<Option<BattleFixture>> = vec![None; 12];
                 b[0] = blocs[0];
                 b[1] = Some((16, 10, 12, 3, 12));
                 b
@@ -2147,8 +2152,10 @@ mod tests {
         }
         xor_keystream(&mut record[8..PK67_BLOCK], ec, &melange);
         let sum = data
-            .chunks_exact(2)
-            .map(|w| u16::from_le_bytes([w[0], w[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|w| u16::from_le_bytes(*w))
             .fold(0u16, u16::wrapping_add);
         record[6..8].copy_from_slice(&sum.to_le_bytes());
         let mut stats = [0u8; PK67_SIZE - PK67_BLOCK];
@@ -2162,7 +2169,7 @@ mod tests {
     }
 
     /// One battle block: (espèce, PV, PV max, niveau, emplacement), or an empty block.
-    fn battle_block(stride: usize, mon: Option<(u16, u16, u16, u8, u8)>) -> Vec<u8> {
+    fn battle_block(stride: usize, mon: Option<BattleFixture>) -> Vec<u8> {
         let mut block = vec![0u8; stride];
         if let Some((species, hp, max_hp, level, slot)) = mon {
             block[4..6].copy_from_slice(&species.to_le_bytes());
@@ -2175,7 +2182,7 @@ mod tests {
     }
 
     /// A battle region: one block per entry, in block order.
-    fn battle_region(stride: usize, blocks: &[Option<(u16, u16, u16, u8, u8)>]) -> Vec<u8> {
+    fn battle_region(stride: usize, blocks: &[Option<BattleFixture>]) -> Vec<u8> {
         let mut region = Vec::with_capacity(stride * blocks.len());
         for mon in blocks {
             region.extend_from_slice(&battle_block(stride, *mon));
@@ -2202,7 +2209,6 @@ mod tests {
     const DRAPEAU_LUNE: u32 = 0x341C8CCD;
     const TYPE_COMBAT_LUNE: u32 = 0x341C8CAC;
     const ZONE_Y: u32 = 0x081828EC;
-    const ZONE_LUNE: u32 = 0x34183CC6;
 
     fn combat_gen6(bases: &[u32], blocs: u32) -> NuzlockeBattle3ds {
         NuzlockeBattle3ds {
@@ -2230,7 +2236,7 @@ mod tests {
         let mut mem = Test3ds::new(0x0004_0000_0005_5E00);
         plant_3ds_party(&mut mem, ADRESSE_Y, &[&record]);
         // Combat dresseur : deux copies des combattants, la seconde (blocs 12+) a des PV différents.
-        let mut blocks: Vec<Option<(u16, u16, u16, u8, u8)>> = vec![None; 24];
+        let mut blocks: Vec<Option<BattleFixture>> = vec![None; 24];
         blocks[0] = Some((650, 13, 21, 6, 0)); // premier de l'équipe, côté joueur
         blocks[1] = Some((136, 10, 15, 4, 12)); // adversaire (emplacement 12)
         blocks[12] = Some((650, 3, 21, 6, 0)); // seconde copie, PV différents
@@ -2259,7 +2265,7 @@ mod tests {
         let second = make_pk67(0x3333_4444, 16, 4, 15, 15);
         let mut mem = Test3ds::new(0x0004_0000_0005_5E00);
         plant_3ds_party(&mut mem, ADRESSE_Y, &[&first, &second]);
-        let mut blocks: Vec<Option<(u16, u16, u16, u8, u8)>> = vec![None; 24];
+        let mut blocks: Vec<Option<BattleFixture>> = vec![None; 24];
         blocks[0] = Some((650, 13, 21, 6, 0));
         blocks[1] = Some((16, 2, 15, 4, 1));
         blocks[2] = Some((136, 10, 15, 4, 12));
@@ -2285,7 +2291,7 @@ mod tests {
         let record = make_pk67(0x3333_4444, 25, 5, 17, 17);
         let mut mem = Test3ds::new(0x0004_0000_0005_5E00);
         plant_3ds_party(&mut mem, ADRESSE_Y, &[&record]);
-        let mut blocks: Vec<Option<(u16, u16, u16, u8, u8)>> = vec![None; 12];
+        let mut blocks: Vec<Option<BattleFixture>> = vec![None; 12];
         blocks[0] = Some((25, 0, 17, 5, 0)); // KO
         mem.plant(BASE_SAUVAGE_Y, &battle_region(580, &blocks));
         let layouts = layouts_3ds_battle(
@@ -2314,7 +2320,7 @@ mod tests {
         let record = make_pk67(0x5555_6666, 722, 5, 20, 20);
         let mut mem = Test3ds::new(0x0004_0000_0017_5E00);
         plant_3ds_party(&mut mem, ADRESSE_LUNE, &[&record]);
-        let mut blocks: Vec<Option<(u16, u16, u16, u8, u8)>> = vec![None; 24];
+        let mut blocks: Vec<Option<BattleFixture>> = vec![None; 24];
         blocks[0] = Some((722, 9, 20, 5, 0));
         blocks[12] = Some((300, 8, 12, 3, 12)); // adversaire sauvage
         mem.plant(BASE_LUNE, &battle_region(816, &blocks));
