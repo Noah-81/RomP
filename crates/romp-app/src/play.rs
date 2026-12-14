@@ -26,6 +26,24 @@ use tokio::sync::watch;
 use tr::tr;
 
 pub type SavePorts = Box<dyn Fn(Vec<(u8, u32)>)>;
+/// A key change made from the pause menu's key panel, handed to the main window so it lands
+/// in the one `Mappings` it owns and is saved under the same `mappings` key. Returns what
+/// the assignment did, so the panel can say so.
+pub type SaveMapping = Box<dyn Fn(KeyEdit) -> crate::mapping::Assigned>;
+
+/// One key capture in the pause menu's key panel.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KeyEdit {
+    /// A game button of one console, by the key exactly as pressed.
+    ConsoleButton {
+        console: String,
+        button: u32,
+        key: String,
+    },
+    /// A global shortcut, modifiers included.
+    Hotkey(Hotkey, String),
+}
+
 pub type VolumeChanged = Box<dyn Fn(u8)>;
 pub type PopupsChanged = Box<dyn Fn(u8, u8)>;
 pub type SavePlacement = Box<dyn Fn(usize, &Observed)>;
@@ -78,6 +96,11 @@ pub struct GameOptions {
     /// Whether the emulator's save states bring a game back; without them there are no slots.
     pub states: bool,
     pub mappings: Rc<RefCell<Mappings>>,
+    /// The platform slug of the running game, so the key panel edits that console's layer.
+    pub platform: String,
+    /// The platform's display name, for the key panel's titles.
+    pub platform_name: String,
+    pub save_mapping: SaveMapping,
     pub nintendo: bool,
     pub mouse: bool,
     pub computer: bool,
@@ -225,6 +248,9 @@ pub fn run(
             auto_state: states,
             states,
             mappings: Rc::default(),
+            platform: std::env::var("ROMP_PLATFORM").unwrap_or_default(),
+            platform_name: std::env::var("ROMP_PLATFORM").unwrap_or_default(),
+            save_mapping: Box::new(|_| crate::mapping::Assigned::Set),
             nintendo: false,
             mouse: false,
             computer: false,
@@ -300,6 +326,13 @@ struct Game {
     finish: Rc<dyn Fn()>,
     open_controllers: Box<dyn Fn()>,
     mappings: Rc<RefCell<Mappings>>,
+    /// The pause menu's key panel, open over the menu while the menu stays open underneath.
+    keys_open: Cell<bool>,
+    /// The row the panel is capturing a key for, if any.
+    keys_waiting: Cell<Option<KeyTarget>>,
+    platform: String,
+    platform_name: String,
+    save_mapping: SaveMapping,
     menu_focus: Cell<i32>,
     pad_buttons: Cell<u16>,
     menu_combo: Cell<bool>,
@@ -368,7 +401,8 @@ const MENU_FULLSCREEN: i32 = 7;
 const MENU_SCREENSHOT: i32 = 8;
 const MENU_ACHIEVEMENTS: i32 = 9;
 const MENU_CONTROLLERS: i32 = 10;
-const MENU_PORTS_START: i32 = 11;
+const MENU_KEYS: i32 = 11;
+const MENU_PORTS_START: i32 = 12;
 const ACHIEVEMENT_ROW: f32 = 52.0;
 const VOLUME_STEP: i32 = 10;
 /// The internal resolution the pause menu can switch between at runtime, Azahar only.
@@ -416,6 +450,75 @@ fn resolution_rows(
 }
 
 const MENU_ROW: [i32; 3] = [MENU_RESUME, MENU_PAUSE, MENU_RESTART];
+
+/// A row of the pause menu's key panel that is waiting for a key press.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum KeyTarget {
+    Button(u32),
+    Hotkey(Hotkey),
+}
+
+/// What a key press does while the key panel is open: captured for the waiting row,
+/// swallowed so it never reaches the game, cancelled with Esc, or left to the menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum KeyHandling {
+    Pass,
+    Capture,
+    Cancel,
+    Swallow,
+}
+
+fn key_handling(
+    keys_open: bool,
+    waiting: Option<KeyTarget>,
+    text: &str,
+    pressed: bool,
+    repeat: bool,
+) -> KeyHandling {
+    if !keys_open {
+        return KeyHandling::Pass;
+    }
+    if text == char::from(slint::platform::Key::Escape).to_string() {
+        return if pressed && !repeat {
+            KeyHandling::Cancel
+        } else {
+            KeyHandling::Swallow
+        };
+    }
+    match waiting {
+        Some(_) if pressed && !repeat => KeyHandling::Capture,
+        Some(_) => KeyHandling::Swallow,
+        None => KeyHandling::Pass,
+    }
+}
+
+/// The key panel's game rows: the buttons the console's page lists, with the keys in effect.
+fn game_key_rows(
+    mappings: &Mappings,
+    platform: &str,
+    waiting: Option<KeyTarget>,
+) -> Vec<crate::KeyRow> {
+    crate::controllers::buttons(platform)
+        .into_iter()
+        .map(|(button, label)| crate::KeyRow {
+            name: crate::i18n::translate(label).into(),
+            binding: crate::mapping::key_label(&mappings.key_for(button)).into(),
+            waiting: waiting == Some(KeyTarget::Button(button)),
+        })
+        .collect()
+}
+
+/// The key panel's shortcut rows, in the same order as `HOTKEYS`.
+fn hotkey_rows(mappings: &Mappings, waiting: Option<KeyTarget>) -> Vec<crate::KeyRow> {
+    crate::mapping::HOTKEYS
+        .iter()
+        .map(|(hotkey, _, label)| crate::KeyRow {
+            name: crate::i18n::translate(label).into(),
+            binding: crate::mapping::combo_label(&mappings.hotkey_key(*hotkey)).into(),
+            waiting: waiting == Some(KeyTarget::Hotkey(*hotkey)),
+        })
+        .collect()
+}
 
 fn menu_move(focus: i32, button: u32, items: i32) -> Option<i32> {
     let directional = matches!(button, input::UP | input::DOWN | input::LEFT | input::RIGHT);
@@ -673,6 +776,8 @@ impl Game {
             self.close_slots();
         } else if self.look_open.get() {
             self.close_look();
+        } else if self.keys_open.get() {
+            self.close_keys();
         } else {
             self.set_menu(!self.menu_open.get());
         }
@@ -843,6 +948,142 @@ impl Game {
     fn close_look(&self) {
         self.look_open.set(false);
         self.primary().set_look_open(false);
+    }
+
+    /// Opens the key panel over the pause menu, for the console this game runs on.
+    fn open_keys(&self) {
+        self.keys_waiting.set(None);
+        self.keys_open.set(true);
+        for window in &self.windows {
+            window.set_keys_open(true);
+        }
+        self.refresh_keys(None);
+    }
+
+    /// Closes the key panel; the pause menu underneath is still open.
+    fn close_keys(&self) {
+        self.keys_waiting.set(None);
+        self.keys_open.set(false);
+        for window in &self.windows {
+            window.set_keys_open(false);
+        }
+    }
+
+    /// A game row of the key panel starts waiting for its key.
+    fn pick_key(&self, row: i32) {
+        let target = usize::try_from(row)
+            .ok()
+            .and_then(|i| {
+                crate::controllers::buttons(&self.platform)
+                    .get(i)
+                    .map(|(b, _)| *b)
+            })
+            .map(KeyTarget::Button);
+        self.keys_waiting.set(target);
+        self.refresh_keys(None);
+    }
+
+    /// A shortcut row of the key panel starts waiting for its key.
+    fn pick_hotkey(&self, row: i32) {
+        let target = usize::try_from(row)
+            .ok()
+            .and_then(|i| crate::mapping::HOTKEYS.get(i).map(|(h, _, _)| *h))
+            .map(KeyTarget::Hotkey);
+        self.keys_waiting.set(target);
+        self.refresh_keys(None);
+    }
+
+    /// Rebuilds the panel's rows and the in-game shortcut hints from the mappings in effect.
+    fn refresh_keys(&self, notice: Option<&str>) {
+        let waiting = self.keys_waiting.get();
+        let mappings = self.mappings.borrow();
+        let game_rows = game_key_rows(&mappings, &self.platform, waiting);
+        let hotkey_rows = hotkey_rows(&mappings, waiting);
+        let hint = notice.map(str::to_string).unwrap_or_else(|| {
+            if waiting.is_some() {
+                tr!("Press a key for it. Esc cancels.")
+            } else {
+                tr!("Pick a row, then press its new key. Esc closes this panel.")
+            }
+        });
+        drop(mappings);
+        for window in &self.windows {
+            window.set_keys_game_rows(ModelRc::new(VecModel::from(game_rows.clone())));
+            window.set_keys_hotkey_rows(ModelRc::new(VecModel::from(hotkey_rows.clone())));
+            window.set_keys_console_name(self.platform_name.clone().into());
+            window.set_keys_hint(hint.clone().into());
+        }
+        self.update_key_hints();
+    }
+
+    /// Pushes the current shortcut labels to the game window, so a remap shows at once.
+    fn update_key_hints(&self) {
+        let mappings = self.mappings.borrow();
+        let label = |hotkey| crate::mapping::combo_label(&mappings.hotkey_key(hotkey)).into();
+        for window in &self.windows {
+            window.set_pause_key(label(Hotkey::Pause));
+            window.set_save_key(label(Hotkey::SaveState));
+            window.set_load_key(label(Hotkey::LoadState));
+            window.set_slot_key(label(Hotkey::NextSlot));
+            window.set_fullscreen_key(label(Hotkey::Fullscreen));
+            window.set_screenshot_key(label(Hotkey::Screenshot));
+            window.set_fast_forward_key(label(Hotkey::FastForward));
+        }
+    }
+
+    /// Captures the pressed key for the waiting row. The key is consumed here and never
+    /// reaches the game; the change goes through `save_mapping`, which saves it under the
+    /// `mappings` key and refreshes this game's mappings, so it applies as soon as play resumes.
+    fn capture_key(&self, text: &str, mods: crate::mapping::Mods) {
+        let Some(target) = self.keys_waiting.get() else {
+            return;
+        };
+        let edit = match target {
+            KeyTarget::Button(button) => KeyEdit::ConsoleButton {
+                console: self.platform.clone(),
+                button,
+                key: text.to_string(),
+            },
+            KeyTarget::Hotkey(hotkey) => {
+                if crate::mapping::is_modifier(text) {
+                    return;
+                }
+                KeyEdit::Hotkey(hotkey, crate::mapping::combo(mods, text))
+            }
+        };
+        // The row's key before the edit, for the swap notice.
+        let previous = {
+            let mappings = self.mappings.borrow();
+            match target {
+                KeyTarget::Button(button) => crate::mapping::key_label(&mappings.key_for(button)),
+                KeyTarget::Hotkey(hotkey) => {
+                    crate::mapping::combo_label(&mappings.hotkey_key(hotkey))
+                }
+            }
+        };
+        let outcome = (self.save_mapping)(edit);
+        let notice = match outcome {
+            crate::mapping::Assigned::Reserved => Some(tr!(
+                "Esc always opens the game menu. Choose a different key."
+            )),
+            crate::mapping::Assigned::Swapped(ref other) => Some(tr!(
+                "{0} now uses {1}.",
+                crate::i18n::translate(other),
+                previous
+            )),
+            crate::mapping::Assigned::Taken(ref label) => Some(tr!(
+                "{0} is a shortcut key. Choose a different key.",
+                crate::i18n::translate(label)
+            )),
+            crate::mapping::Assigned::Set => None,
+        };
+        if matches!(
+            outcome,
+            crate::mapping::Assigned::Set | crate::mapping::Assigned::Swapped(_)
+        ) {
+            self.keys_waiting.set(None);
+        }
+        self.refresh_keys(notice.as_deref());
     }
 
     fn focus_look(&self, row: i32) {
@@ -1294,6 +1535,7 @@ impl Game {
             MENU_SCREENSHOT => self.screenshot_wanted.set(true),
             MENU_ACHIEVEMENTS => self.open_achievements(),
             MENU_CONTROLLERS => (self.open_controllers)(),
+            MENU_KEYS => self.open_keys(),
             _ => {}
         }
     }
@@ -1398,6 +1640,13 @@ impl Game {
 
     fn menu_button(&self, button: u32) {
         let button = crate::mapping::as_seen(button, crate::i18n::rtl());
+        // Over the key panel, a pad only closes it; the panel is driven by its own rows.
+        if self.keys_open.get() {
+            if button == input::B {
+                self.close_keys();
+            }
+            return;
+        }
         if self.look_open.get() {
             let rows = self.look_rows().len() as i32;
             let focus = self.look_focus.get();
@@ -1549,6 +1798,33 @@ impl Game {
                 return self.paused.get() || self.computer_key(text, pressed, repeat);
             }
         }
+        // The key panel captures for its waiting row; the captured key never reaches the
+        // game, and Esc cancels the capture or closes the panel, leaving the menu open.
+        match key_handling(
+            self.keys_open.get(),
+            self.keys_waiting.get(),
+            text,
+            pressed,
+            repeat,
+        ) {
+            KeyHandling::Pass => {}
+            KeyHandling::Capture => {
+                if pressed {
+                    self.capture_key(text, mods);
+                }
+                return true;
+            }
+            KeyHandling::Cancel => {
+                if self.keys_waiting.get().is_some() {
+                    self.keys_waiting.set(None);
+                    self.refresh_keys(None);
+                } else {
+                    self.close_keys();
+                }
+                return true;
+            }
+            KeyHandling::Swallow => return true,
+        }
         let mappings = self.mappings.borrow();
         let action = map_key(text, mods, &mappings);
         if self.menu_open.get() {
@@ -1671,6 +1947,7 @@ pub fn launch(
         ui.set_slot_key(label(Hotkey::NextSlot));
         ui.set_fullscreen_key(label(Hotkey::Fullscreen));
         ui.set_screenshot_key(label(Hotkey::Screenshot));
+        ui.set_fast_forward_key(label(Hotkey::FastForward));
     }
     ui.set_has_menu(true);
     ui.set_status(tr!("Starting…").into());
@@ -1730,6 +2007,11 @@ pub fn launch(
             finish,
             open_controllers: Box::new(open_controllers),
             mappings: opts.mappings.clone(),
+            keys_open: Cell::new(false),
+            keys_waiting: Cell::new(None),
+            platform: opts.platform.clone(),
+            platform_name: opts.platform_name.clone(),
+            save_mapping: opts.save_mapping,
             menu_focus: Cell::new(-1),
             pad_buttons: Cell::new(0),
             menu_combo: Cell::new(false),
@@ -2373,6 +2655,22 @@ fn wire(window: &GameWindow, game: &Rc<Game>) {
         let with = with.clone();
         move || with(&|g| (g.open_controllers)())
     });
+    window.on_open_keys({
+        let with = with.clone();
+        move || with(&|g| g.open_keys())
+    });
+    window.on_close_keys({
+        let with = with.clone();
+        move || with(&|g| g.close_keys())
+    });
+    window.on_pick_key({
+        let with = with.clone();
+        move |row| with(&|g| g.pick_key(row))
+    });
+    window.on_pick_hotkey({
+        let with = with.clone();
+        move |row| with(&|g| g.pick_hotkey(row))
+    });
     window.on_quit({
         let with = with.clone();
         move || with(&|g| (g.finish)())
@@ -2771,7 +3069,7 @@ mod tests {
     #[test]
     fn the_resolution_rows_follow_the_ports_and_disc_and_the_menu_walks_them_in_order() {
         assert_eq!(resolution_rows(false, 2, None), (None, None));
-        assert_eq!(resolution_rows(true, 2, None), (Some(13), Some(14)));
+        assert_eq!(resolution_rows(true, 2, None), (Some(14), Some(15)));
         assert_eq!(
             resolution_rows(
                 true,
@@ -2781,19 +3079,154 @@ mod tests {
                     current: 0
                 })
             ),
-            (Some(14), Some(15)),
+            (Some(15), Some(16)),
             "the stepper comes after the disc row"
         );
-        assert_eq!(resolution_rows(true, 0, None), (Some(11), Some(12)));
+        assert_eq!(resolution_rows(true, 0, None), (Some(12), Some(13)));
         // ports 2 + disc + the two resolution rows + quit
         let items = MENU_PORTS_START + 2 + 1 + 2 + 1;
-        assert_eq!(menu_move(13, input::DOWN, items), Some(14));
         assert_eq!(menu_move(14, input::DOWN, items), Some(15));
-        assert_eq!(menu_move(14, input::UP, items), Some(13));
+        assert_eq!(menu_move(15, input::DOWN, items), Some(16));
+        assert_eq!(menu_move(15, input::UP, items), Some(14));
         assert_eq!(
-            menu_move(14, input::LEFT, items),
+            menu_move(15, input::LEFT, items),
             None,
             "the console-setting row does not step the factor"
+        );
+    }
+
+    #[test]
+    fn the_key_panel_row_sits_between_the_controllers_and_the_ports() {
+        assert_eq!(MENU_KEYS, 11);
+        assert_eq!(MENU_PORTS_START, MENU_KEYS + 1);
+        let items = MENU_PORTS_START + 1;
+        assert_eq!(
+            menu_move(MENU_CONTROLLERS, input::DOWN, items),
+            Some(MENU_KEYS)
+        );
+        assert_eq!(
+            menu_move(MENU_KEYS, input::DOWN, items),
+            Some(MENU_PORTS_START)
+        );
+        assert_eq!(
+            menu_move(MENU_KEYS, input::UP, items),
+            Some(MENU_CONTROLLERS)
+        );
+    }
+
+    #[test]
+    fn a_captured_key_never_passes_to_the_game_and_esc_cancels() {
+        let esc = char::from(slint::platform::Key::Escape).to_string();
+        // Panel closed: keys pass to the menu and the game as before.
+        assert_eq!(
+            key_handling(false, None, "x", true, false),
+            KeyHandling::Pass
+        );
+        // Waiting for a row: the press is captured, its release swallowed, repeats swallowed.
+        let waiting = Some(KeyTarget::Button(input::A));
+        assert_eq!(
+            key_handling(true, waiting, "k", true, false),
+            KeyHandling::Capture
+        );
+        assert_eq!(
+            key_handling(true, waiting, "k", false, false),
+            KeyHandling::Swallow
+        );
+        assert_eq!(
+            key_handling(true, waiting, "k", true, true),
+            KeyHandling::Swallow
+        );
+        // Esc cancels the capture on press; its release is only swallowed.
+        assert_eq!(
+            key_handling(true, waiting, &esc, true, false),
+            KeyHandling::Cancel
+        );
+        assert_eq!(
+            key_handling(true, waiting, &esc, false, false),
+            KeyHandling::Swallow
+        );
+        assert_eq!(
+            key_handling(true, waiting, &esc, true, true),
+            KeyHandling::Swallow
+        );
+        // Panel open but no row waiting: Esc cancels (closes the panel), others pass to the menu.
+        assert_eq!(
+            key_handling(true, None, &esc, true, false),
+            KeyHandling::Cancel
+        );
+        assert_eq!(
+            key_handling(true, None, "x", true, false),
+            KeyHandling::Pass
+        );
+    }
+
+    #[test]
+    fn the_key_panel_lists_the_current_console_buttons_and_the_global_shortcuts() {
+        let mut mappings = Mappings::default();
+        assert_eq!(
+            mappings.set_console_key("3ds", input::A, "k"),
+            crate::mapping::Assigned::Set
+        );
+        // The game reads the console's resolved layer, as the panel does.
+        let view = mappings.for_console("3ds");
+        let game_rows = game_key_rows(&view, "3ds", Some(KeyTarget::Button(input::A)));
+        let a_row = game_rows
+            .iter()
+            .find(|r| r.name == crate::i18n::translate("A"))
+            .expect("the A row");
+        assert_eq!(a_row.binding.as_str(), "K");
+        assert!(a_row.waiting, "the row being captured shows as waiting");
+        assert!(
+            game_rows.iter().all(|r| !r.waiting || r.name == a_row.name),
+            "only one row waits"
+        );
+        let hotkeys = hotkey_rows(&view, Some(KeyTarget::Hotkey(Hotkey::FastForward)));
+        assert_eq!(hotkeys.len(), crate::mapping::HOTKEYS.len());
+        let ff = &hotkeys[crate::mapping::HOTKEYS
+            .iter()
+            .position(|(h, _, _)| *h == Hotkey::FastForward)
+            .unwrap()];
+        assert!(ff.waiting);
+        assert_eq!(ff.binding.as_str(), "Space", "default fast-forward binding");
+    }
+
+    #[test]
+    fn a_console_key_edit_survives_the_save_and_reload_roundtrip() {
+        // The pause panel's edit path: set on the global mappings, save, reload, and the
+        // console's resolved layer still reads the new key.
+        let mut mappings = Mappings::default();
+        assert_eq!(
+            mappings.set_console_key("3ds", input::B, "j"),
+            crate::mapping::Assigned::Set
+        );
+        let saved = mappings.to_json();
+        let reloaded = Mappings::from_json(Some(&saved));
+        assert_eq!(reloaded.for_console("3ds").key_for(input::B), "j");
+        // The all-consoles layer is untouched by a console's own edit.
+        assert_eq!(
+            reloaded.key_for(input::B),
+            Mappings::default().key_for(input::B)
+        );
+    }
+
+    #[test]
+    fn a_console_button_cannot_take_a_shortcut_key_and_esc_stays_reserved() {
+        let mut mappings = Mappings::default();
+        // F5 is the save-state shortcut: a console button is refused it. The key arrives
+        // as the character the window reports, exactly as in a real capture.
+        let f5 = char::from(slint::platform::Key::F5).to_string();
+        assert!(matches!(
+            mappings.set_console_key("3ds", input::A, &f5),
+            crate::mapping::Assigned::Taken(_)
+        ));
+        // Esc stays reserved for the menu.
+        assert_eq!(
+            mappings.set_console_key("3ds", input::A, "\u{1b}"),
+            crate::mapping::Assigned::Reserved
+        );
+        assert_eq!(
+            mappings.set_hotkey(Hotkey::Pause, "\u{1b}"),
+            crate::mapping::Assigned::Reserved
         );
     }
 }

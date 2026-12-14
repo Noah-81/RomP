@@ -1563,6 +1563,15 @@ impl Controller {
             // A copy resolved for this console, so the game reads one layout;
             // save_mappings refreshes it, as the game menu opens Settings.
             mappings: game_mappings.clone(),
+            platform: detail.platform_slug.clone(),
+            platform_name: detail.platform.clone(),
+            // Key edits from the pause menu go through the one Mappings the app owns,
+            // are saved under the same "mappings" key, and refresh this game's copy.
+            save_mapping: Box::new(|edit| {
+                let mut outcome = crate::mapping::Assigned::Set;
+                with_controller(|c| outcome = c.apply_key_edit(edit));
+                outcome
+            }),
             nintendo: crate::cores::is_nintendo(&detail.platform_slug),
             mouse: crate::cores::uses_mouse(core.id),
             computer: crate::cores::is_computer(core.id),

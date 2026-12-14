@@ -330,6 +330,7 @@ msgstr ""
 #: crates/romp-app/ui/app.slint
 #: crates/romp-app/ui/app.slint
 #: crates/romp-app/ui/app.slint crates/romp-app/ui/game.slint
+#: crates/romp-app/ui/app.slint crates/romp-app/ui/game.slint
 msgid "Close"
 msgstr ""
 
@@ -691,7 +692,7 @@ msgstr ""
 msgid "Handy for games made for a D-pad."
 msgstr ""
 
-#: crates/romp-app/ui/app.slint
+#: crates/romp-app/ui/app.slint crates/romp-app/ui/game.slint
 msgid "Shortcuts"
 msgstr ""
 
@@ -947,6 +948,24 @@ msgid "Start the Nuzlocke"
 msgstr ""
 
 #: crates/romp-app/ui/game.slint
+msgid "Press a key…"
+msgstr ""
+
+#: crates/romp-app/ui/game.slint
+msgid "Key bindings · {}"
+msgstr ""
+
+#: crates/romp-app/ui/game.slint
+msgid "Game keyboard"
+msgstr ""
+
+#: crates/romp-app/ui/game.slint
+msgid ""
+"Esc cancels a capture, then closes this panel. Changes apply as soon as you "
+"resume."
+msgstr ""
+
+#: crates/romp-app/ui/game.slint
 msgid "Paused"
 msgstr ""
 
@@ -1008,6 +1027,10 @@ msgstr ""
 
 #: crates/romp-app/ui/game.slint
 msgid "Controllers…"
+msgstr ""
+
+#: crates/romp-app/ui/game.slint
+msgid "Configure keys…"
 msgstr ""
 
 #: crates/romp-app/ui/game.slint

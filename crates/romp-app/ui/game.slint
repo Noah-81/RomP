@@ -7,6 +7,7 @@ export struct GameRect { x: float, y: float, width: float, height: float }
 export struct GameGeometry { frame: GameRect, large-top-panel: GameRect }
 export struct PortRow { label: string, device: string }
 export struct LookRow { label: string, value: string }
+export struct KeyRow { name: string, binding: string, waiting: bool }
 export struct NuzlockeMember {
     sprite: image,
     name: string,
@@ -348,6 +349,7 @@ component AchievementToast inherits Rectangle {
 component Stepper inherits Rectangle {
     in property <string> label;
     in property <string> value;
+    in property <string> shortcut;
     in property <bool> focused;
     callback step(int);
     height: 32px;
@@ -366,6 +368,10 @@ component Stepper inherits Rectangle {
             overflow: elide;
             font-size: Theme.font-body-large;
             color: Theme.text-secondary;
+        }
+        if root.shortcut != "": VerticalLayout {
+            alignment: center;
+            KeyCap { text: root.shortcut; }
         }
         VerticalLayout {
             alignment: center;
@@ -439,6 +445,140 @@ component MenuDivider inherits Rectangle {
     Rectangle { height: 1px; background: Theme.divider; }
 }
 
+/// One bindable row in the pause menu's key panel: an action on the left, its key on the right.
+component KeyRowItem inherits Rectangle {
+    in property <string> name;
+    in property <string> binding;
+    in property <bool> waiting;
+    callback clicked();
+    height: 32px;
+    border-radius: Theme.radius;
+    background: touch.pressed ? Theme.pressed : root.waiting ? Theme.accent-soft : touch.has-hover ? Theme.hover : transparent;
+    border-width: root.waiting ? 1px : 0px;
+    border-color: Theme.accent;
+    animate background { duration: 100ms; }
+    accessible-role: button;
+    accessible-label: root.name;
+    accessible-action-default => { root.clicked(); }
+    touch := TouchArea { clicked => { root.clicked(); } }
+    Row {
+        cross-axis-alignment: CrossAxisAlignment.center;
+        padding-left: 12px;
+        padding-right: 10px;
+        spacing: 12px;
+        Text { horizontal-alignment: Locale.start;
+            text: root.name;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+            font-size: Theme.font-body-large;
+            font-weight: root.waiting ? 600 : 500;
+            color: Theme.text-strong;
+        }
+        if root.waiting: Text {
+            horizontal-alignment: Locale.end;
+            text: @tr("Press a key…");
+            vertical-alignment: center;
+            font-size: Theme.font-body;
+            color: Theme.accent;
+        }
+        if !root.waiting && root.binding != "": VerticalLayout {
+            alignment: center;
+            KeyCap { text: root.binding; }
+        }
+    }
+}
+
+/// The key configuration panel opened from the pause menu: the current console's game
+/// keyboard and the global shortcuts, capturable without leaving the game.
+component KeysPanel inherits Rectangle {
+    in property <string> console-name;
+    in property <string> hint;
+    in property <[KeyRow]> game-rows;
+    in property <[KeyRow]> hotkey-rows;
+    callback pick-game(int);
+    callback pick-hotkey(int);
+    callback close();
+    background: Theme.scrim;
+    TouchArea { }
+    Rectangle {
+        width: 480px;
+        height: min(parent.height - 64px, 560px);
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        background: Theme.surface-raised;
+        border-radius: 12px;
+        border-width: 1px;
+        border-color: Theme.border-subtle;
+        drop-shadow-blur: 32px;
+        drop-shadow-color: Theme.shadow;
+        clip: true;
+        keys-box := VerticalLayout {
+                padding: 16px;
+                spacing: 10px;
+                Row {
+                    padding-left: 6px;
+                    padding-bottom: 4px;
+                    Text { horizontal-alignment: Locale.start;
+                        text: @tr("Key bindings · {}", root.console-name);
+                        font-size: Theme.font-subtitle;
+                        font-weight: 700;
+                        color: Theme.text-strong;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        overflow: elide;
+                    }
+                    Button { text: @tr("Close"); clicked => { root.close(); } }
+                }
+                if root.hint != "": Text {
+                    horizontal-alignment: Locale.start;
+                    text: root.hint;
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-small;
+                    wrap: word-wrap;
+                }
+                ScrollView {
+                    vertical-stretch: 1;
+                    keys-list := VerticalLayout {
+                        spacing: 2px;
+                        Text {
+                            horizontal-alignment: Locale.start;
+                            text: @tr("Game keyboard");
+                            color: Theme.text-subtle;
+                            font-size: Theme.font-caption;
+                        }
+                        for row[i] in root.game-rows: KeyRowItem {
+                            name: row.name;
+                            binding: row.binding;
+                            waiting: row.waiting;
+                            clicked => { root.pick-game(i); }
+                        }
+                        MenuDivider { }
+                        Text {
+                            horizontal-alignment: Locale.start;
+                            text: @tr("Shortcuts");
+                            color: Theme.text-subtle;
+                            font-size: Theme.font-caption;
+                        }
+                        for row[i] in root.hotkey-rows: KeyRowItem {
+                            name: row.name;
+                            binding: row.binding;
+                            waiting: row.waiting;
+                            clicked => { root.pick-hotkey(i); }
+                        }
+                    }
+                }
+                Text {
+                    horizontal-alignment: center;
+                    text: @tr("Esc cancels a capture, then closes this panel. Changes apply as soon as you resume.");
+                    color: Theme.text-subtle;
+                    font-size: Theme.font-caption;
+                    wrap: word-wrap;
+                }
+            }
+        }
+}
+
 component GameMenu inherits Rectangle {
     in property <string> name;
     in property <bool> paused;
@@ -456,6 +596,7 @@ component GameMenu inherits Rectangle {
     in property <string> guide-name: "Guide";
     in property <string> fullscreen-key: "F11";
     in property <string> screenshot-key: "F12";
+    in property <string> fast-forward-key: "";
     callback cycle-port(int, int);
     in property <string> disc-label;
     callback step-disc(int);
@@ -467,6 +608,7 @@ component GameMenu inherits Rectangle {
     callback toggle-fullscreen();
     callback take-screenshot();
     callback open-controllers();
+    callback open-keys();
     callback quit();
     in property <bool> states: true;
     in property <bool> has-achievements;
@@ -610,6 +752,7 @@ component GameMenu inherits Rectangle {
             Stepper {
                 label: @tr("Fast-forward speed");
                 value: root.fast-forward-unlimited ? @tr("Unlimited") : root.fast-forward-speed + "×";
+                shortcut: root.keyboard ? root.fast-forward-key : "";
                 focused: root.focused-item == 6;
                 step(d) => { root.step-fast-forward(d); }
             }
@@ -639,16 +782,22 @@ component GameMenu inherits Rectangle {
                 focused: root.focused-item == 10;
                 clicked => { root.open-controllers(); }
             }
+            MenuRow {
+                text: @tr("Configure keys…");
+                icon: @image-url("icons/settings.svg");
+                focused: root.focused-item == 11;
+                clicked => { root.open-keys(); }
+            }
             for port[i] in root.ports: Stepper {
                 label: port.label;
                 value: port.device;
-                focused: root.focused-item == 11 + i;
+                focused: root.focused-item == 12 + i;
                 step(d) => { root.cycle-port(i, d); }
             }
             if root.disc-label != "": Stepper {
                 label: @tr("Disc");
                 value: root.disc-label;
-                focused: root.focused-item == 11 + root.ports.length;
+                focused: root.focused-item == 12 + root.ports.length;
                 step(d) => { root.step-disc(d); }
             }
             if root.resolution-supported: Stepper {
@@ -656,13 +805,13 @@ component GameMenu inherits Rectangle {
                 // An explicit per-game factor shows bare; an inherited one says where it comes
                 // from, even when both factors are the same number.
                 value: root.resolution + "×" + (root.resolution-override ? "" : " · " + @tr("console setting"));
-                focused: root.focused-item == 11 + root.ports.length + (root.disc-label != "" ? 1 : 0);
+                focused: root.focused-item == 12 + root.ports.length + (root.disc-label != "" ? 1 : 0);
                 step(d) => { root.step-resolution(d); }
             }
             if root.resolution-supported: MenuRow {
                 text: @tr("Use the console setting");
                 icon: @image-url("icons/settings.svg");
-                focused: root.focused-item == 11 + root.ports.length + (root.disc-label != "" ? 1 : 0) + 1;
+                focused: root.focused-item == 12 + root.ports.length + (root.disc-label != "" ? 1 : 0) + 1;
                 clicked => { root.use-console-resolution(); }
             }
             MenuDivider { }
@@ -670,7 +819,7 @@ component GameMenu inherits Rectangle {
                 text: @tr("Quit game");
                 icon: @image-url("icons/quit.svg");
                 danger: true;
-                focused: root.focused-item == 11 + root.ports.length + (root.disc-label != "" ? 1 : 0) + (root.resolution-supported ? 2 : 0);
+                focused: root.focused-item == 12 + root.ports.length + (root.disc-label != "" ? 1 : 0) + (root.resolution-supported ? 2 : 0);
                 clicked => { root.quit(); }
             }
             Text {
@@ -778,6 +927,16 @@ export component GameWindow inherits Window {
     in property <string> guide-name: "Guide";
     in property <string> fullscreen-key: "F11";
     in property <string> screenshot-key: "F12";
+    in property <string> fast-forward-key: "";
+    in property <bool> keys-open;
+    in property <[KeyRow]> keys-game-rows;
+    in property <[KeyRow]> keys-hotkey-rows;
+    in property <string> keys-hint;
+    in property <string> keys-console-name;
+    callback open-keys();
+    callback close-keys();
+    callback pick-key(int);
+    callback pick-hotkey(int);
     in property <[PortRow]> ports;
     callback cycle-port(int, int);
     in property <string> disc-label;
@@ -1055,7 +1214,7 @@ export component GameWindow inherits Window {
             }
         }
 
-        if root.has-menu && root.menu-open && !root.look-open: GameMenu {
+        if root.has-menu && root.menu-open && !root.look-open && !root.keys-open: GameMenu {
             width: parent.width;
             height: parent.height;
             name: root.game-name;
@@ -1074,6 +1233,7 @@ export component GameWindow inherits Window {
             guide-name: root.guide-name;
             fullscreen-key: root.fullscreen-key;
             screenshot-key: root.screenshot-key;
+            fast-forward-key: root.fast-forward-key;
             has-achievements: root.has-achievements;
             achievements-label: root.achievements-label;
             hardcore: root.hardcore;
@@ -1097,7 +1257,20 @@ export component GameWindow inherits Window {
             toggle-fullscreen => { root.toggle-fullscreen(); }
             take-screenshot => { root.take-screenshot(); }
             open-controllers => { root.open-controllers(); }
+            open-keys => { root.open-keys(); }
             quit => { root.quit(); }
+        }
+
+        if root.keys-open: KeysPanel {
+            width: parent.width;
+            height: parent.height;
+            console-name: root.keys-console-name;
+            hint: root.keys-hint;
+            game-rows: root.keys-game-rows;
+            hotkey-rows: root.keys-hotkey-rows;
+            pick-game(i) => { root.pick-key(i); }
+            pick-hotkey(i) => { root.pick-hotkey(i); }
+            close => { root.close-keys(); }
         }
 
         if root.look-open: LookPanel {

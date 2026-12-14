@@ -554,15 +554,15 @@ msgstr ""
 msgid "All consoles"
 msgstr ""
 
-#: crates/romp-app/src/app/settings.rs
+#: crates/romp-app/src/app/settings.rs crates/romp-app/src/play.rs
 msgid "Esc always opens the game menu. Choose a different key."
 msgstr ""
 
-#: crates/romp-app/src/app/settings.rs
+#: crates/romp-app/src/app/settings.rs crates/romp-app/src/play.rs
 msgid "{0} now uses {1}."
 msgstr ""
 
-#: crates/romp-app/src/app/settings.rs
+#: crates/romp-app/src/app/settings.rs crates/romp-app/src/play.rs
 msgid "{0} is a shortcut key. Choose a different key."
 msgstr ""
 
@@ -1668,6 +1668,14 @@ msgstr ""
 
 #: crates/romp-app/src/play.rs
 msgid "Couldn't save the screenshot: {e}"
+msgstr ""
+
+#: crates/romp-app/src/play.rs
+msgid "Press a key for it. Esc cancels."
+msgstr ""
+
+#: crates/romp-app/src/play.rs
+msgid "Pick a row, then press its new key. Esc closes this panel."
 msgstr ""
 
 #: crates/romp-app/src/play.rs

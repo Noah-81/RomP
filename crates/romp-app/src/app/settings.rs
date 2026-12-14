@@ -355,6 +355,24 @@ impl Controller {
         }
     }
 
+    /// Applies one key edit made from the running game's pause menu, then saves as usual:
+    /// the `mappings` key holds it, and the running game's own copy is refreshed with it.
+    pub(super) fn apply_key_edit(&self, edit: crate::play::KeyEdit) -> mapping::Assigned {
+        let outcome = {
+            let mut mappings = self.mappings.borrow_mut();
+            match &edit {
+                crate::play::KeyEdit::ConsoleButton {
+                    console,
+                    button,
+                    key,
+                } => mappings.set_console_key(console, *button, key),
+                crate::play::KeyEdit::Hotkey(hotkey, combo) => mappings.set_hotkey(*hotkey, combo),
+            }
+        };
+        self.save_mappings();
+        outcome
+    }
+
     pub(super) fn controller_options_changed(&self) {
         let Some(ui) = self.ui() else { return };
         {

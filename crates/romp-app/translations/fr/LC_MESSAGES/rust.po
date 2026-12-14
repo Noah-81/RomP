@@ -1751,3 +1751,11 @@ msgstr "La signature de la mise à jour est absente ou invalide"
 
 msgid "Level cap: Lv. {level} ({boss})"
 msgstr "Plafond : niv. {level} ({boss})"
+
+#: crates/romp-app/src/play.rs
+msgid "Press a key for it. Esc cancels."
+msgstr "Appuie sur une touche. Échap annule."
+
+#: crates/romp-app/src/play.rs
+msgid "Pick a row, then press its new key. Esc closes this panel."
+msgstr "Choisis une ligne, puis appuie sur sa nouvelle touche. Échap ferme ce panneau."
