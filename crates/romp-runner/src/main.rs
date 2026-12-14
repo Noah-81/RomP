@@ -1,4 +1,7 @@
 mod nuzlocke;
+// Pont romp-pkmem pas encore branché sur la boucle d'émulation.
+#[allow(dead_code)]
+mod pkmem_bridge;
 
 use anyhow::Context;
 use clap::Parser;

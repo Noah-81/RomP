@@ -1,9 +1,11 @@
-//! Lecture des équipes en mémoire à partir des adresses d'un profil.
+//! Lecture des équipes et des rencontres en mémoire à partir d'un profil.
 
 use thiserror::Error;
 
-use crate::model::{Confidence, Generation, PokemonSnapshot, SourceKind, TeamSnapshot};
-use crate::profile::{AddressExpr, GameProfile};
+use crate::model::{
+    Confidence, EncounterSnapshot, Generation, PokemonSnapshot, SourceKind, TeamSnapshot,
+};
+use crate::profile::{AddressExpr, GameProfile, TeamOffsets};
 use crate::{gen1, gen2, gen3, gen4_5, gen6_7};
 
 const MAX_PARTY: u8 = 6;
@@ -44,49 +46,234 @@ pub fn read_ram_team(
     reader: &dyn MemoryReader,
 ) -> Result<TeamSnapshot, RamError> {
     let team = profile.team.as_ref().ok_or(RamError::MissingTeam)?;
-    let count_address = resolve_address(reader, team.count.ok_or(RamError::MissingPartyCount)?)?;
-    let mut count = [0];
-    reader.read_bytes(u64::from(count_address), &mut count)?;
-    let [count] = count;
-    if count > MAX_PARTY {
-        return Err(RamError::InvalidPartyCount(count));
-    }
-
     let generation = profile.game.generation;
-    let mut members = Vec::with_capacity(usize::from(count));
-    if count > 0 {
-        let base = resolve_address(reader, team.members)?;
-        let size = match generation {
-            Generation::Gen1 => gen1::PARTY_MON_SIZE,
-            Generation::Gen2 => gen2::PARTY_MON_SIZE,
-            Generation::Gen3 => gen3::PK3_PARTY_SIZE,
-            Generation::Gen4 => gen4_5::PK4_PARTY_SIZE,
-            Generation::Gen5 => gen4_5::PK5_PARTY_SIZE,
-            Generation::Gen6 | Generation::Gen7 => gen6_7::PK67_PARTY_SIZE,
+    let members = read_party_members(reader, generation, team)?;
+    let confidence =
+        if members.is_empty() || matches!(generation, Generation::Gen1 | Generation::Gen2) {
+            Confidence::Inferred
+        } else {
+            Confidence::Verified
         };
-        let mut record = vec![0; size];
-        for slot in 0..count {
-            let offset = i64::from(slot) * i64::from(team.stride.get());
-            let entry = add_offset(base, offset)?;
-            let address = match team.member_pointer_offset {
-                Some(offset) => read_pointer(reader, entry, offset)?,
-                None => entry,
-            };
-            reader.read_bytes(u64::from(address), &mut record)?;
-            members.push(decode_member(generation, &record)?);
-        }
-    }
-    let confidence = if count == 0 || matches!(generation, Generation::Gen1 | Generation::Gen2) {
-        Confidence::Inferred
-    } else {
-        Confidence::Verified
-    };
     Ok(TeamSnapshot {
         game: profile.game.clone(),
         source: SourceKind::LiveMemory,
         confidence,
         members,
     })
+}
+
+/// Lit les adversaires présents en mémoire. Sans indicateur d'activité, un
+/// compteur non nul peut signaler un combat. Les profils GB/GBC sans compteur
+/// décrivent un seul combattant et nécessitent un indicateur d'activité.
+pub fn read_ram_encounter(
+    profile: &GameProfile,
+    reader: &dyn MemoryReader,
+) -> Result<Option<EncounterSnapshot>, RamError> {
+    let Some(battle) = &profile.battle else {
+        return Ok(None);
+    };
+    let Some(layout) = &battle.opponents else {
+        return Ok(None);
+    };
+    let generation = profile.game.generation;
+    let gba_battlers =
+        generation == Generation::Gen3 && layout.stride.get() as usize == gen3::BATTLE_MON_SIZE;
+    let gb_battler =
+        layout.count.is_none() && matches!(generation, Generation::Gen1 | Generation::Gen2);
+    if let Some(active) = battle.active {
+        let address = resolve_address(reader, active)?;
+        let mask = if gba_battlers { 0x02 } else { 0xFF };
+        if read_byte(reader, address)? & mask == 0 {
+            return Ok(None);
+        }
+    } else if gb_battler {
+        return Ok(None);
+    }
+
+    let opponents = if gba_battlers {
+        read_gba_opponents(reader, layout)?
+    } else if gb_battler {
+        read_gb_opponent(reader, generation, layout)?
+            .into_iter()
+            .collect()
+    } else {
+        read_party_members(reader, generation, layout)?
+    };
+    if opponents.is_empty() {
+        return Ok(None);
+    }
+
+    let confidence = if gba_battlers
+        || battle.active.is_none()
+        || matches!(generation, Generation::Gen1 | Generation::Gen2)
+    {
+        Confidence::Inferred
+    } else {
+        Confidence::Verified
+    };
+    let read_map = |expr: Option<AddressExpr>| -> Result<Option<u16>, RamError> {
+        let Some(expr) = expr else { return Ok(None) };
+        let address = resolve_address(reader, expr)?;
+        if gb_battler && generation == Generation::Gen1 {
+            return Ok(Some(u16::from(read_byte(reader, address)?)));
+        }
+        let mut value = [0; 2];
+        reader.read_bytes(u64::from(address), &mut value)?;
+        // Dans les dispositions natives GBC et GBA, le groupe précède le numéro de carte.
+        Ok(Some(if gba_battlers || gb_battler {
+            u16::from_be_bytes(value)
+        } else {
+            u16::from_le_bytes(value)
+        }))
+    };
+    Ok(Some(EncounterSnapshot {
+        game: profile.game.clone(),
+        source: SourceKind::LiveMemory,
+        confidence,
+        map: read_map(battle.map)?,
+        parent_map: read_map(battle.parent_map)?,
+        opponents,
+    }))
+}
+
+fn read_gb_opponent(
+    reader: &dyn MemoryReader,
+    generation: Generation,
+    layout: &TeamOffsets,
+) -> Result<Option<PokemonSnapshot>, RamError> {
+    let base = resolve_address(reader, layout.members)?;
+    let address = member_address(reader, layout, base, 0)?;
+    let mut record = [0; 32];
+    let size = if generation == Generation::Gen1 {
+        29
+    } else {
+        32
+    };
+    reader.read_bytes(u64::from(address), &mut record[..size])?;
+    if record[0] == 0 {
+        return Ok(None);
+    }
+
+    let word = |offset| u16::from_be_bytes([record[offset], record[offset + 1]]);
+    let (species, level, current_hp, max_hp) = if generation == Generation::Gen1 {
+        let species = gen1::internal_index_to_national(record[0])
+            .ok_or(gen1::Gen1Error::UnknownSpecies(record[0]))?;
+        let (level, current, max) = (record[14], word(1), word(15));
+        if !(1..=100).contains(&level) {
+            return Err(gen1::Gen1Error::InvalidLevel(level).into());
+        }
+        if current > max {
+            return Err(gen1::Gen1Error::InvalidHp { current, max }.into());
+        }
+        (species, level, current, max)
+    } else {
+        let (species, level, current, max) = (record[0], record[13], word(16), word(18));
+        if species > 251 {
+            return Err(gen2::Gen2Error::UnknownSpecies(species).into());
+        }
+        if !(1..=100).contains(&level) {
+            return Err(gen2::Gen2Error::InvalidLevel(level).into());
+        }
+        if current > max {
+            return Err(gen2::Gen2Error::InvalidHp { current, max }.into());
+        }
+        (u16::from(species), level, current, max)
+    };
+    Ok(Some(PokemonSnapshot {
+        species,
+        form: None,
+        level: Some(level),
+        nickname: None,
+        pid: None,
+        ability: None,
+        current_hp: Some(current_hp),
+        max_hp: Some(max_hp),
+        shiny: None,
+        is_egg: Some(false),
+    }))
+}
+
+fn read_party_members(
+    reader: &dyn MemoryReader,
+    generation: Generation,
+    layout: &TeamOffsets,
+) -> Result<Vec<PokemonSnapshot>, RamError> {
+    let count_address = resolve_address(reader, layout.count.ok_or(RamError::MissingPartyCount)?)?;
+    let count = read_byte(reader, count_address)?;
+    if count > MAX_PARTY {
+        return Err(RamError::InvalidPartyCount(count));
+    }
+    if count == 0 {
+        return Ok(Vec::new());
+    }
+
+    let base = resolve_address(reader, layout.members)?;
+    let size = match generation {
+        Generation::Gen1 => gen1::PARTY_MON_SIZE,
+        Generation::Gen2 => gen2::PARTY_MON_SIZE,
+        Generation::Gen3 => gen3::PK3_PARTY_SIZE,
+        Generation::Gen4 => gen4_5::PK4_PARTY_SIZE,
+        Generation::Gen5 => gen4_5::PK5_PARTY_SIZE,
+        Generation::Gen6 | Generation::Gen7 => gen6_7::PK67_PARTY_SIZE,
+    };
+    let mut record = vec![0; size];
+    let mut members = Vec::with_capacity(usize::from(count));
+    for slot in 0..count {
+        let address = member_address(reader, layout, base, slot)?;
+        reader.read_bytes(u64::from(address), &mut record)?;
+        members.push(decode_member(generation, &record)?);
+    }
+    Ok(members)
+}
+
+fn read_gba_opponents(
+    reader: &dyn MemoryReader,
+    layout: &TeamOffsets,
+) -> Result<Vec<PokemonSnapshot>, RamError> {
+    let count_address = resolve_address(reader, layout.count.ok_or(RamError::MissingPartyCount)?)?;
+    let count = read_byte(reader, count_address)?;
+    if !matches!(count, 2 | 4) {
+        return Ok(Vec::new());
+    }
+
+    // Dans les dispositions GBA du catalogue, gBattlerPositions suit le compteur de 0xA octets.
+    let positions_address = add_offset(count_address, 0xA)?;
+    let mut positions = [0; 4];
+    reader.read_bytes(
+        u64::from(positions_address),
+        &mut positions[..usize::from(count)],
+    )?;
+    let base = resolve_address(reader, layout.members)?;
+    let mut record = [0; gen3::BATTLE_MON_SIZE];
+    let mut opponents = Vec::with_capacity(usize::from(count / 2));
+    for slot in 0..count {
+        if positions[usize::from(slot)] & 1 != 0 {
+            let address = member_address(reader, layout, base, slot)?;
+            reader.read_bytes(u64::from(address), &mut record)?;
+            opponents.push(gen3::decode_battle(&record)?);
+        }
+    }
+    Ok(opponents)
+}
+
+fn read_byte(reader: &dyn MemoryReader, address: u32) -> Result<u8, RamError> {
+    let mut byte = [0];
+    reader.read_bytes(u64::from(address), &mut byte)?;
+    Ok(byte[0])
+}
+
+fn member_address(
+    reader: &dyn MemoryReader,
+    layout: &TeamOffsets,
+    base: u32,
+    slot: u8,
+) -> Result<u32, RamError> {
+    let offset = i64::from(slot) * i64::from(layout.stride.get());
+    let entry = add_offset(base, offset)?;
+    match layout.member_pointer_offset {
+        Some(offset) => read_pointer(reader, entry, offset),
+        None => Ok(entry),
+    }
 }
 
 fn resolve_address(reader: &dyn MemoryReader, expr: AddressExpr) -> Result<u32, RamError> {
@@ -126,9 +313,10 @@ mod tests {
     use std::{collections::HashMap, num::NonZeroU32};
 
     use super::*;
+    use crate::catalog::ProfileCatalog;
     use crate::gen4_5::tests::encrypt_fixture;
     use crate::model::{Console, GameId};
-    use crate::profile::TeamOffsets;
+    use crate::profile::BattleOffsets;
 
     #[derive(Default)]
     struct FakeMemory(HashMap<u64, u8>);
@@ -319,6 +507,199 @@ mod tests {
         assert!(matches!(
             read_pointer(&memory, 0x200, 1),
             Err(RamError::AddressOutOfBounds { .. })
+        ));
+    }
+
+    #[test]
+    fn reads_encounter_from_indirect_party_records_and_map_addresses() {
+        let layout = TeamOffsets {
+            count: Some(AddressExpr::Fixed { address: 0x100 }),
+            members: AddressExpr::Pointer {
+                address: 0x104,
+                offset: 4,
+            },
+            stride: NonZeroU32::new(8).unwrap(),
+            member_pointer_offset: Some(-16),
+        };
+        let mut profile = profile(Generation::Gen5, Console::Nds, layout.clone());
+        profile.team = None;
+        profile.battle = Some(BattleOffsets {
+            active: Some(AddressExpr::Fixed { address: 0x110 }),
+            trainer: None,
+            player: None,
+            opponents: Some(layout),
+            map: Some(AddressExpr::Pointer {
+                address: 0x114,
+                offset: -2,
+            }),
+            parent_map: Some(AddressExpr::Fixed { address: 0x118 }),
+        });
+        let mut memory = FakeMemory::default();
+        memory.write(0x110, &[1]);
+        memory.write(0x100, &[2]);
+        memory.write(0x104, &0x200u32.to_le_bytes());
+        memory.write(0x204, &0x310u32.to_le_bytes());
+        memory.write(0x20C, &0x410u32.to_le_bytes());
+        memory.write(0x114, &0x502u32.to_le_bytes());
+        memory.write(0x500, &0x1234u16.to_le_bytes());
+        memory.write(0x118, &0x5678u16.to_le_bytes());
+        for (address, species) in [(0x300, 649u16), (0x400, 495)] {
+            let mut clear = [0; gen4_5::PK5_PARTY_SIZE];
+            clear[8..10].copy_from_slice(&species.to_le_bytes());
+            let record = encrypt_fixture(&clear, 32, [0, 1, 2, 3], u32::from);
+            memory.write(address, &record);
+        }
+
+        let encounter = read_ram_encounter(&profile, &memory).unwrap().unwrap();
+        assert_eq!(encounter.game, profile.game);
+        assert_eq!(encounter.source, SourceKind::LiveMemory);
+        assert_eq!(encounter.confidence, Confidence::Verified);
+        assert_eq!(encounter.map, Some(0x1234));
+        assert_eq!(encounter.parent_map, Some(0x5678));
+        assert_eq!(encounter.opponents.len(), 2);
+        assert_eq!(encounter.opponents[0].species, 649);
+        assert_eq!(encounter.opponents[1].species, 495);
+
+        memory.write(0x300 + 6, &[0, 0]);
+        assert!(matches!(
+            read_ram_encounter(&profile, &memory),
+            Err(RamError::Gen4To7(_))
+        ));
+    }
+
+    #[test]
+    fn reads_only_gba_opponents_using_battler_positions() {
+        let catalog = ProfileCatalog::builtin();
+        let profile = catalog.find_by_code("BPEE").unwrap();
+        let mut memory = FakeMemory::default();
+        // Le bit 0 seul ne signale pas un combat GBA.
+        memory.write(0x0300_26F9, &[1]);
+        assert_eq!(read_ram_encounter(profile, &memory).unwrap(), None);
+
+        memory.write(0x0300_26F9, &[3]);
+        memory.write(0x0202_406C, &[4]);
+        memory.write(0x0202_4076, &[1, 0, 3, 2]);
+        memory.write(0x0300_5D8C, &0x0203_0000u32.to_le_bytes());
+        memory.write(0x0203_0004, &[3, 1]);
+        let mut record = [0; gen3::BATTLE_MON_SIZE];
+        record[0..2].copy_from_slice(&277u16.to_le_bytes());
+        record[0x28..0x2A].copy_from_slice(&19u16.to_le_bytes());
+        record[0x2A] = 12;
+        record[0x2C..0x2E].copy_from_slice(&35u16.to_le_bytes());
+        record[0x48..0x4C].copy_from_slice(&42u32.to_le_bytes());
+        memory.write(0x0202_4084, &record);
+        record[0..2].copy_from_slice(&25u16.to_le_bytes());
+        memory.write(0x0202_4084 + 2 * gen3::BATTLE_MON_SIZE as u64, &record);
+
+        let encounter = read_ram_encounter(profile, &memory).unwrap().unwrap();
+        assert_eq!(encounter.confidence, Confidence::Inferred);
+        assert_eq!(encounter.map, Some(0x0301));
+        assert_eq!(encounter.parent_map, None);
+        assert_eq!(encounter.opponents.len(), 2);
+        let first = &encounter.opponents[0];
+        assert_eq!(first.species, 252);
+        assert_eq!(first.pid, Some(42));
+        assert_eq!(first.level, Some(12));
+        assert_eq!(first.current_hp, Some(19));
+        assert_eq!(first.max_hp, Some(35));
+        assert_eq!(encounter.opponents[1].species, 25);
+    }
+
+    #[test]
+    fn reads_single_gb_and_gbc_battlers_only_when_active() {
+        for (generation, console, raw_species, size, level, hp, max_hp, map) in [
+            (Generation::Gen1, Console::Gb, 0x54, 29, 14, 1, 15, &[3][..]),
+            (
+                Generation::Gen2,
+                Console::Gbc,
+                25,
+                32,
+                13,
+                16,
+                18,
+                &[3, 1][..],
+            ),
+        ] {
+            let layout = TeamOffsets {
+                count: None,
+                members: AddressExpr::Fixed { address: 0x200 },
+                stride: NonZeroU32::new(size as u32).unwrap(),
+                member_pointer_offset: None,
+            };
+            let mut profile = profile(generation, console, layout.clone());
+            profile.battle = Some(BattleOffsets {
+                active: None,
+                trainer: None,
+                player: None,
+                opponents: Some(layout),
+                map: Some(AddressExpr::Fixed { address: 0x300 }),
+                parent_map: None,
+            });
+            let mut memory = FakeMemory::default();
+            let mut record = [0; 32];
+            record[0] = raw_species;
+            record[level] = 17;
+            record[hp..hp + 2].copy_from_slice(&0u16.to_be_bytes());
+            record[max_hp..max_hp + 2].copy_from_slice(&45u16.to_be_bytes());
+            memory.write(0x200, &record[..size]);
+            memory.write(0x300, map);
+            assert_eq!(read_ram_encounter(&profile, &memory).unwrap(), None);
+
+            profile.battle.as_mut().unwrap().active = Some(AddressExpr::Fixed { address: 0x100 });
+            memory.write(0x100, &[1]);
+            let encounter = read_ram_encounter(&profile, &memory).unwrap().unwrap();
+            assert_eq!(encounter.confidence, Confidence::Inferred);
+            assert_eq!(
+                encounter.map,
+                Some(if generation == Generation::Gen1 {
+                    3
+                } else {
+                    0x0301
+                })
+            );
+            assert_eq!(encounter.opponents.len(), 1);
+            let opponent = &encounter.opponents[0];
+            assert_eq!(opponent.species, 25);
+            assert_eq!(opponent.level, Some(17));
+            assert_eq!(opponent.current_hp, Some(0));
+            assert_eq!(opponent.max_hp, Some(45));
+        }
+    }
+
+    #[test]
+    fn skips_absent_inactive_and_empty_encounters() {
+        let layout = TeamOffsets {
+            count: Some(AddressExpr::Fixed { address: 0x100 }),
+            members: AddressExpr::Fixed { address: 0x200 },
+            stride: NonZeroU32::new(100).unwrap(),
+            member_pointer_offset: None,
+        };
+        let mut profile = profile(Generation::Gen3, Console::Gba, layout.clone());
+        let mut memory = FakeMemory::default();
+        assert_eq!(read_ram_encounter(&profile, &memory).unwrap(), None);
+
+        profile.battle = Some(BattleOffsets {
+            active: Some(AddressExpr::Fixed { address: 0x110 }),
+            trainer: None,
+            player: None,
+            opponents: Some(layout),
+            map: Some(AddressExpr::Fixed { address: 0x300 }),
+            parent_map: None,
+        });
+        memory.write(0x110, &[0]);
+        assert_eq!(read_ram_encounter(&profile, &memory).unwrap(), None);
+
+        memory.write(0x110, &[1]);
+        memory.write(0x100, &[0]);
+        assert_eq!(read_ram_encounter(&profile, &memory).unwrap(), None);
+
+        memory.write(0x100, &[1]);
+        assert!(matches!(
+            read_ram_encounter(&profile, &memory),
+            Err(RamError::Read {
+                address: 0x200,
+                size: gen3::PK3_PARTY_SIZE
+            })
         ));
     }
 }

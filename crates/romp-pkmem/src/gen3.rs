@@ -5,6 +5,7 @@ use thiserror::Error;
 use crate::model::PokemonSnapshot;
 
 pub const PK3_PARTY_SIZE: usize = 100;
+pub(crate) const BATTLE_MON_SIZE: usize = 0x58;
 
 const DATA_START: usize = 32;
 const DATA_LEN: usize = 48;
@@ -204,6 +205,26 @@ pub fn decode_party(bytes: &[u8]) -> Result<Gen3Pokemon, Gen3Error> {
         nickname: decode_nickname(&bytes[8..18]),
         is_egg,
     })
+}
+
+/// Décode la copie RAM d'un combattant, dont les champs sont en clair.
+pub(crate) fn decode_battle(bytes: &[u8; BATTLE_MON_SIZE]) -> Result<PokemonSnapshot, Gen3Error> {
+    let internal = u16_at(bytes, 0);
+    let species = national_species(internal).ok_or(Gen3Error::BadSpecies(internal))?;
+    let mut snapshot = Gen3Pokemon {
+        pid: u32_at(bytes, 0x48),
+        ot_id: u32_at(bytes, 0x54),
+        species,
+        level: bytes[0x2A],
+        current_hp: u16_at(bytes, 0x28),
+        max_hp: u16_at(bytes, 0x2C),
+        status: Status::from_bits(u32_at(bytes, 0x4C)),
+        nickname: decode_nickname(&bytes[0x30..0x3B]),
+        is_egg: bytes[0x17] & 0x40 != 0,
+    }
+    .to_snapshot();
+    snapshot.ability = Some(u16::from(bytes[0x20]));
+    Ok(snapshot)
 }
 
 #[cfg(test)]

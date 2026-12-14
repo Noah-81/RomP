@@ -64,12 +64,49 @@ mod tests {
     #[test]
     fn builtin_loads_all_gba_profiles() {
         let catalog = ProfileCatalog::builtin();
-        assert_eq!(catalog.profiles().len(), 10);
-        for p in catalog.profiles() {
+        assert_eq!(catalog.profiles().len(), 16);
+        let gba: Vec<_> = catalog
+            .profiles()
+            .iter()
+            .filter(|p| p.game.console == Console::Gba)
+            .collect();
+        assert_eq!(gba.len(), 10);
+        for p in gba {
             assert_eq!(p.game.generation, Generation::Gen3);
-            assert_eq!(p.game.console, Console::Gba);
             assert_eq!(p.team.as_ref().unwrap().stride.get(), 100);
         }
+    }
+
+    #[test]
+    fn builtin_loads_gb_profiles() {
+        let catalog = ProfileCatalog::builtin();
+        let gb: Vec<_> = catalog
+            .profiles()
+            .iter()
+            .filter(|p| matches!(p.game.console, Console::Gb | Console::Gbc))
+            .collect();
+        assert_eq!(gb.len(), 6);
+        for code in ["POKEMON RED", "POKEMON BLUE", "POKEMON YELLOW"] {
+            let p = catalog.find_by_code(code).unwrap();
+            assert_eq!(p.game.generation, Generation::Gen1);
+            let team = p.team.as_ref().unwrap();
+            assert_eq!(team.count, Some(AddressExpr::Fixed { address: 0xD163 }));
+            assert_eq!(team.members, AddressExpr::Fixed { address: 0xD16B });
+            assert_eq!(team.stride.get(), 44);
+            assert_eq!(p.save.as_ref().unwrap().party_count, Some(0x2F2C));
+        }
+        for code in ["AAUE", "AAXE"] {
+            let p = catalog.find_by_code(code).unwrap();
+            assert_eq!(p.game.generation, Generation::Gen2);
+            assert_eq!(p.team.as_ref().unwrap().stride.get(), 48);
+            assert_eq!(p.save.as_ref().unwrap().party_count, Some(0x288A));
+        }
+        let crystal = catalog.find_by_code("CRYSTAL").unwrap();
+        assert_eq!(
+            crystal.team.as_ref().unwrap().members,
+            AddressExpr::Fixed { address: 0xDA2A }
+        );
+        assert_eq!(crystal.save.as_ref().unwrap().party_count, Some(0x2865));
     }
 
     #[test]
