@@ -66,7 +66,12 @@ impl Controller {
         let current = updates::current_tag();
         let on = self.prefs.get().check_updates;
         let available = state.available(&current).filter(|_| on);
-        ui.set_update_version(available.map(|r| r.display()).unwrap_or_default().into());
+        ui.set_update_version(
+            available
+                .map(updates::Release::display)
+                .unwrap_or_default()
+                .into(),
+        );
         ui.set_update_homebrew(updates::homebrew());
         ui.set_update_in_place(
             self.update_install.is_some() && available.is_some_and(updates::Release::installable),

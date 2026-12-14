@@ -443,6 +443,8 @@ component GameMenu inherits Rectangle {
     in property <string> name;
     in property <bool> paused;
     in property <int> volume;
+    in property <int> fast-forward-speed;
+    in property <bool> fast-forward-unlimited;
     in property <bool> fullscreen;
     in property <int> focused-item: -1;
     in property <[PortRow]> ports;
@@ -461,6 +463,7 @@ component GameMenu inherits Rectangle {
     callback toggle-pause();
     callback restart();
     callback step-volume(int);
+    callback step-fast-forward(int);
     callback toggle-fullscreen();
     callback take-screenshot();
     callback open-controllers();
@@ -473,6 +476,9 @@ component GameMenu inherits Rectangle {
     callback open-slots();
     in property <string> look-label;
     callback open-look();
+    in property <bool> resolution-supported: false;
+    in property <int> resolution: 1;
+    callback step-resolution(int);
 
     property <bool> keyboard: root.menu-key == "Esc";
 
@@ -599,50 +605,62 @@ component GameMenu inherits Rectangle {
                 focused: root.focused-item == 5;
                 step(d) => { root.step-volume(d); }
             }
+            Stepper {
+                label: @tr("Fast-forward speed");
+                value: root.fast-forward-unlimited ? @tr("Unlimited") : root.fast-forward-speed + "×";
+                focused: root.focused-item == 6;
+                step(d) => { root.step-fast-forward(d); }
+            }
             MenuRow {
                 text: root.fullscreen ? @tr("Exit full screen") : @tr("Full screen");
                 icon: root.fullscreen ? @image-url("icons/exit-fullscreen.svg") : @image-url("icons/fullscreen.svg");
                 shortcut: root.keyboard ? root.fullscreen-key : "";
-                focused: root.focused-item == 6;
+                focused: root.focused-item == 7;
                 clicked => { root.toggle-fullscreen(); }
             }
             MenuRow {
                 text: @tr("Take screenshot");
                 icon: @image-url("icons/camera.svg");
                 shortcut: root.keyboard ? root.screenshot-key : "";
-                focused: root.focused-item == 7;
+                focused: root.focused-item == 8;
                 clicked => { root.take-screenshot(); }
             }
             MenuRow {
                 text: root.has-achievements ? @tr("Achievements  ·  {}", root.achievements-label) : @tr("Achievements  ·  sign in under Settings");
                 icon: @image-url("icons/trophy.svg");
-                focused: root.focused-item == 8;
+                focused: root.focused-item == 9;
                 clicked => { root.open-achievements(); }
             }
             MenuRow {
                 text: @tr("Controllers…");
                 icon: @image-url("icons/gamepad.svg");
-                focused: root.focused-item == 9;
+                focused: root.focused-item == 10;
                 clicked => { root.open-controllers(); }
             }
             for port[i] in root.ports: Stepper {
                 label: port.label;
                 value: port.device;
-                focused: root.focused-item == 10 + i;
+                focused: root.focused-item == 11 + i;
                 step(d) => { root.cycle-port(i, d); }
             }
             if root.disc-label != "": Stepper {
                 label: @tr("Disc");
                 value: root.disc-label;
-                focused: root.focused-item == 10 + root.ports.length;
+                focused: root.focused-item == 11 + root.ports.length;
                 step(d) => { root.step-disc(d); }
+            }
+            if root.resolution-supported: Stepper {
+                label: @tr("Internal resolution");
+                value: root.resolution + "×";
+                focused: root.focused-item == 11 + root.ports.length + (root.disc-label != "" ? 1 : 0);
+                step(d) => { root.step-resolution(d); }
             }
             MenuDivider { }
             MenuRow {
                 text: @tr("Quit game");
                 icon: @image-url("icons/quit.svg");
                 danger: true;
-                focused: root.focused-item == 10 + root.ports.length + (root.disc-label != "" ? 1 : 0);
+                focused: root.focused-item == 11 + root.ports.length + (root.disc-label != "" ? 1 : 0) + (root.resolution-supported ? 1 : 0);
                 clicked => { root.quit(); }
             }
             Text {
@@ -734,6 +752,8 @@ export component GameWindow inherits Window {
     in property <bool> menu-open;
     in property <bool> paused;
     in property <int> volume: 100;
+    in property <int> fast-forward-speed;
+    in property <bool> fast-forward-unlimited;
     in property <bool> fullscreen;
     in property <bool> sharp: true;
     in property <int> menu-focus: -1;
@@ -759,6 +779,7 @@ export component GameWindow inherits Window {
     callback toggle-pause();
     callback restart();
     callback step-volume(int);
+    callback step-fast-forward(int);
     callback toggle-fullscreen();
     callback take-screenshot();
     callback open-controllers();
@@ -796,6 +817,9 @@ export component GameWindow inherits Window {
     callback save-slot(int);
     callback load-slot(int);
     in property <bool> hardcore;
+    in property <bool> resolution-supported: false;
+    in property <int> resolution: 1;
+    callback step-resolution(int);
     in property <[string]> trackers;
     in property <[image]> challenge-badges;
     in property <string> progress-title;
@@ -1025,6 +1049,8 @@ export component GameWindow inherits Window {
             name: root.game-name;
             paused: root.paused;
             volume: root.volume;
+            fast-forward-speed: root.fast-forward-speed;
+            fast-forward-unlimited: root.fast-forward-unlimited;
             fullscreen: root.fullscreen;
             focused-item: root.menu-focus;
             ports: root.ports;
@@ -1043,6 +1069,9 @@ export component GameWindow inherits Window {
             open-slots => { root.open-slots(); }
             look-label: root.look-label;
             open-look => { root.open-look(); }
+            resolution-supported: root.resolution-supported;
+            resolution: root.resolution;
+            step-resolution(d) => { root.step-resolution(d); }
             cycle-port(i, step) => { root.cycle-port(i, step); }
             disc-label: root.disc-label;
             step-disc(d) => { root.step-disc(d); }
@@ -1050,6 +1079,7 @@ export component GameWindow inherits Window {
             toggle-pause => { root.toggle-pause(); }
             restart => { root.restart(); }
             step-volume(d) => { root.step-volume(d); }
+            step-fast-forward(d) => { root.step-fast-forward(d); }
             toggle-fullscreen => { root.toggle-fullscreen(); }
             take-screenshot => { root.take-screenshot(); }
             open-controllers => { root.open-controllers(); }

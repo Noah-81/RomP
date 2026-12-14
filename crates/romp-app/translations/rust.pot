@@ -370,6 +370,30 @@ msgstr ""
 msgid "Notification"
 msgstr ""
 
+#: crates/romp-app/src/app/nuzlocke.rs
+msgid "Level cap: Lv. {level} ({boss})"
+msgstr ""
+
+#: crates/romp-app/src/app/nuzlocke.rs
+msgid "Live · {time}"
+msgstr ""
+
+#: crates/romp-app/src/app/nuzlocke.rs
+msgid "From the last save"
+msgstr ""
+
+#: crates/romp-app/src/app/nuzlocke.rs
+msgid "Tracking interrupted since {time}"
+msgstr ""
+
+#: crates/romp-app/src/app/nuzlocke.rs
+msgid "{partner} of {player} died: {pokemon} must be removed"
+msgstr ""
+
+#: crates/romp-app/src/app/nuzlocke.rs
+msgid "horde"
+msgstr ""
+
 #: crates/romp-app/src/app/play_status.rs
 msgid "Incomplete"
 msgstr ""
@@ -1797,7 +1821,15 @@ msgid "another emulator"
 msgstr ""
 
 #: crates/romp-app/src/self_update.rs
-msgid "This version has no download for this computer"
+msgid "A previous update left its backups in {path}; recover them first"
+msgstr ""
+
+#: crates/romp-app/src/self_update.rs
+msgid "Could not download the update ({e})"
+msgstr ""
+
+#: crates/romp-app/src/self_update.rs
+msgid "The download did not match its checksum"
 msgstr ""
 
 #: crates/romp-app/src/self_update.rs
@@ -1805,7 +1837,11 @@ msgid "GitHub has no checksum for this download"
 msgstr ""
 
 #: crates/romp-app/src/self_update.rs
-msgid "The download did not match its checksum"
+msgid "This version has no download for this computer"
+msgstr ""
+
+#: crates/romp-app/src/self_update.rs
+msgid "The update's signature is missing or invalid"
 msgstr ""
 
 #: crates/romp-app/src/self_update.rs
@@ -1817,15 +1853,15 @@ msgid "The update did not contain Rompagnons"
 msgstr ""
 
 #: crates/romp-app/src/self_update.rs
-msgid "Could not put the update in place ({e})"
+msgid "Could not put the update in place ({cause})"
+msgstr ""
+
+#: crates/romp-app/src/self_update.rs
+msgid "Could not put the update in place ({cause}), and undoing it failed too ({failed}); the previous files are kept in {kept}"
 msgstr ""
 
 #: crates/romp-app/src/self_update.rs
 msgid "The update isn't signed by Rompagnons' developer"
-msgstr ""
-
-#: crates/romp-app/src/self_update.rs
-msgid "Could not download the update ({e})"
 msgstr ""
 
 #: crates/romp-app/src/storage.rs
@@ -1850,27 +1886,4 @@ msgstr ""
 
 #: crates/romp-app/src/xemu.rs
 msgid "The Xbox hard disk download did not match its checksum"
-msgstr ""
-
-#: crates/romp-app/src/app/nuzlocke.rs
-msgid "Live · {time}"
-msgstr ""
-
-#: crates/romp-app/src/app/nuzlocke.rs
-msgid "From the last save"
-msgstr ""
-
-#: crates/romp-app/src/app/nuzlocke.rs
-msgid "Tracking interrupted since {time}"
-msgstr ""
-
-#: crates/romp-app/src/app/nuzlocke.rs
-msgid "horde"
-msgstr ""
-
-#: crates/romp-app/src/self_update.rs
-msgid "The update's signature is missing or invalid"
-msgstr ""
-
-msgid "Level cap: Lv. {level} ({boss})"
 msgstr ""

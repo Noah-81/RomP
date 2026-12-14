@@ -200,7 +200,12 @@ impl<'a> Memory<'a> {
         let bytes = self
             .at(address, PARTY_SIZE)?
             .get(..usize::from(count) * PK3_SIZE)?;
-        bytes.chunks_exact(PK3_SIZE).all(valid_pk3).then_some(bytes)
+        bytes
+            .as_chunks::<PK3_SIZE>()
+            .0
+            .iter()
+            .all(|record| valid_pk3(record))
+            .then_some(bytes)
     }
 
     fn detected_party(&self, address: u32, fire_leaf: bool) -> Option<&'a [u8]> {
@@ -367,9 +372,11 @@ fn valid_pk3(record: &[u8]) -> bool {
     let growth = usize::from(POSITIONS[(pid % 24) as usize * 4]) * 12;
     let species = half_word(record, 0x20 + growth as u32).unwrap() ^ key as u16;
     let checksum = record[0x20..0x50]
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .fold(0u16, |sum, encrypted| {
-            let data = u32::from_le_bytes(encrypted.try_into().unwrap()) ^ key;
+            let data = u32::from_le_bytes(*encrypted) ^ key;
             sum.wrapping_add(data as u16)
                 .wrapping_add((data >> 16) as u16)
         });
@@ -408,8 +415,9 @@ impl<'a> Battle<'a> {
             }
             let slot = usize::from(half_word(mem.at(layout.indexes + 2 * index, 2)?, 0)?);
             if team
-                .chunks_exact(PK3_SIZE)
-                .nth(slot)
+                .as_chunks::<PK3_SIZE>()
+                .0
+                .get(slot)
                 .is_some_and(|pk3| matches_mon(pk3, mon))
             {
                 battle.players.push((slot, mon));
@@ -484,7 +492,7 @@ mod tests {
         record[0x13] = 2;
         let key = pid ^ ot;
         let growth = usize::from(POSITIONS[(pid % 24) as usize * 4]) * 12;
-        for chunk in record[0x20..0x50].chunks_exact_mut(4) {
+        for chunk in record[0x20..0x50].as_chunks_mut::<4>().0 {
             chunk.copy_from_slice(&key.to_le_bytes());
         }
         record[0x20 + growth..0x24 + growth].copy_from_slice(&(key ^ 25).to_le_bytes());

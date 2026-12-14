@@ -902,6 +902,14 @@ msgstr "Rendu  ·  {}"
 msgid "Hardcore mode: loading states is off."
 msgstr "Mode hardcore : le chargement des états est désactivé."
 
+#: crates/romp-app/ui/app.slint crates/romp-app/ui/game.slint
+msgid "Fast-forward speed"
+msgstr "Vitesse de l’avance rapide"
+
+#: crates/romp-app/ui/app.slint crates/romp-app/ui/game.slint
+msgid "Unlimited"
+msgstr "Illimitée"
+
 #: crates/romp-app/ui/game.slint
 msgid "Volume"
 msgstr "Volume"
@@ -933,6 +941,10 @@ msgstr "Manettes…"
 #: crates/romp-app/ui/game.slint
 msgid "Disc"
 msgstr "Disque"
+
+#: crates/romp-app/ui/game.slint
+msgid "Internal resolution"
+msgstr "Résolution interne"
 
 #: crates/romp-app/ui/game.slint
 msgid "Quit game"

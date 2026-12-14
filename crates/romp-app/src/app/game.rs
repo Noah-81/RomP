@@ -1565,6 +1565,9 @@ impl Controller {
                     with_controller(|c| c.set_game_volume(volume));
                 });
             }),
+            fast_forward_changed: Box::new(|index| {
+                with_controller(|c| c.set_game_fast_forward(index));
+            }),
             popups_changed: Box::new(|level, corner| {
                 let _ = slint::invoke_from_event_loop(move || {
                     with_controller(|c| c.set_game_popups(level, corner));

@@ -242,7 +242,7 @@ pub async fn latest(
 }
 
 /// The `hucflix-test-N` releases above `build`, greatest number first; other tags don't count.
-fn hucflix_releases_above<'a>(releases: &'a [GitHubRelease], build: u64) -> Vec<&'a GitHubRelease> {
+fn hucflix_releases_above(releases: &[GitHubRelease], build: u64) -> Vec<&GitHubRelease> {
     let mut found: Vec<&GitHubRelease> = releases
         .iter()
         .filter(|r| hucflix_tag(&r.tag_name).is_some_and(|n| n > build))
@@ -259,7 +259,7 @@ fn pick_hucflix(candidates: &[&GitHubRelease], platform: Platform) -> Release {
     candidates
         .iter()
         .map(|r| hucflix_release(r, platform))
-        .find(|r| r.installable())
+        .find(Release::installable)
         .unwrap_or_else(|| hucflix_release(candidates[0], platform))
 }
 
@@ -798,7 +798,7 @@ mod tests {
         assert_eq!(latest.sig_url.as_deref(), Some("g"));
         assert!(latest.installable());
         assert_eq!(
-            state.offer("hucflix-test-8").map(|r| r.display()),
+            state.offer("hucflix-test-8").map(Release::display),
             Some("Hucflix 9".into())
         );
         assert_eq!(state.offer("hucflix-test-9"), None);

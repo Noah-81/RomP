@@ -151,6 +151,15 @@ fn parse_option(s: &str) -> Result<(String, String), String> {
         .ok_or_else(|| format!("expected KEY=VALUE, got `{s}`"))
 }
 
+/// Prototype scope: only the Azahar core is allowed to change an option while the game runs,
+/// and only its internal resolution. The pinned core re-reads the variable on its next frame
+/// (RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE), so no restart is needed.
+fn runtime_option_allowed(core_stem: Option<&str>, key: &str, value: &str) -> bool {
+    core_stem == Some("azahar_libretro")
+        && key == "citra_resolution_factor"
+        && matches!(value, "1" | "2" | "3" | "4" | "5")
+}
+
 /// The lowest libretro log level written: emulators' debug messages only when asked for.
 fn core_log_min(rust_log: Option<&str>) -> u32 {
     let asked = rust_log.is_some_and(|filter| {
@@ -514,6 +523,17 @@ fn run(args: &Args, frontend: &mut Frontend, link: &Link) -> anyhow::Result<()> 
                         _ => None,
                     };
                 }
+                AppMsg::SetOption { key, value } => {
+                    let stem = args.core.file_stem().and_then(|s| s.to_str());
+                    if runtime_option_allowed(stem, &key, &value) {
+                        // Marks the variable dirty: the core's next retro_run sees
+                        // GET_VARIABLE_UPDATE, re-reads it and applies it, no restart.
+                        lr::update_core_option(&key, &value);
+                        info!(key, value, "core option changed while running");
+                    } else {
+                        warn!(key, value, "this option can't change while running");
+                    }
+                }
                 AppMsg::Pad { .. } | AppMsg::Pointer { .. } | AppMsg::Mouse { .. } => {}
             }
         }
@@ -819,5 +839,49 @@ mod tests {
         );
         assert_eq!(parse_option("a=b=c"), Ok(("a".into(), "b=c".into())));
         assert!(parse_option("novalue").is_err());
+    }
+
+    #[test]
+    fn only_azahar_resolution_changes_at_runtime() {
+        assert!(runtime_option_allowed(
+            Some("azahar_libretro"),
+            "citra_resolution_factor",
+            "5"
+        ));
+        assert!(runtime_option_allowed(
+            Some("azahar_libretro"),
+            "citra_resolution_factor",
+            "1"
+        ));
+        assert!(!runtime_option_allowed(
+            Some("azahar_libretro"),
+            "citra_resolution_factor",
+            "0"
+        ));
+        assert!(!runtime_option_allowed(
+            Some("azahar_libretro"),
+            "citra_resolution_factor",
+            "6"
+        ));
+        assert!(!runtime_option_allowed(
+            Some("azahar_libretro"),
+            "citra_resolution_factor",
+            "wide"
+        ));
+        assert!(!runtime_option_allowed(
+            Some("azahar_libretro"),
+            "citra_layout_option",
+            "single_screen"
+        ));
+        assert!(!runtime_option_allowed(
+            Some("mgba_libretro"),
+            "citra_resolution_factor",
+            "5"
+        ));
+        assert!(!runtime_option_allowed(
+            None,
+            "citra_resolution_factor",
+            "5"
+        ));
     }
 }
