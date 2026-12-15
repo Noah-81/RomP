@@ -1,4 +1,5 @@
 use super::{half_word, word, EncounterKey, LoadedRom, POSITIONS};
+use romp_pkmem::gen3::{looks_clear_pk3, pk3_from_clear};
 use sha1::{Digest, Sha1};
 use std::borrow::Cow;
 use std::fs;
@@ -208,6 +209,31 @@ impl<'a> Memory<'a> {
             .then_some(bytes)
     }
 
+    /// Lit l'équipe d'un hack à adresse connue dont les fiches sont EN CLAIR
+    /// (données non chiffrées, checksum nul), et les convertit en PK3 chiffrés
+    /// valides pour que le suivi (valid_pk3) les accepte. N'émet rien si un
+    /// invariant tombe : compteur hors de 1..=6, emplacement non vide au-delà du
+    /// compteur, ou une fiche qui ne ressemble pas à une fiche en clair.
+    fn clear_party(&self, party: u32, count_addr: u32) -> Option<Vec<u8>> {
+        let count = self.byte(count_addr)?;
+        if !(1..=6).contains(&count) {
+            return None;
+        }
+        let slots = self.at(party, PARTY_SIZE)?.as_chunks::<PK3_SIZE>().0;
+        let used = &slots[..usize::from(count)];
+        if !used.iter().all(|record| looks_clear_pk3(record)) {
+            return None;
+        }
+        if !slots[usize::from(count)..].iter().all(|r| is_empty_slot(r)) {
+            return None;
+        }
+        let mut out = Vec::with_capacity(usize::from(count) * PK3_SIZE);
+        for record in used {
+            out.extend_from_slice(&pk3_from_clear(record)?);
+        }
+        Some(out)
+    }
+
     fn detected_party(&self, address: u32, fire_leaf: bool) -> Option<&'a [u8]> {
         // SaveBlock copies and small hacks use a u32 count directly before the
         // array. Live arrays can have padding or the opposing party in between.
@@ -295,6 +321,10 @@ impl Gba {
     }
 
     pub fn has_battle(&self) -> bool {
+        // Faux pour les hacks sans layout vanilla : on n'a alors aucun moyen de
+        // lire les combattants, donc les PV de l'équipe ne sont pas rafraîchis
+        // en direct pendant un combat (ils ne bougent qu'après le combat).
+        // Limite connue de ces ROM.
         self.layout.is_some()
     }
 
@@ -331,15 +361,26 @@ impl Gba {
             return Sample::default();
         }
         // A hack can keep the live party address even with a different ROM hash.
-        if let Some(team) = self
-            .preferred
-            .and_then(|l| mem.party(l.party, mem.byte(l.count)?))
-            .filter(|team| !team.is_empty())
-        {
-            return Sample {
-                team: Some(Cow::Borrowed(team)),
-                wild: None,
-            };
+        if let Some(l) = self.preferred {
+            let count = mem.byte(l.count);
+            if let Some(team) = count
+                .and_then(|c| mem.party(l.party, c))
+                .filter(|team| !team.is_empty())
+            {
+                return Sample {
+                    team: Some(Cow::Borrowed(team)),
+                    wild: None,
+                };
+            }
+            // ROM hacks à base connue (BPRE 32 Mo : Kanto Reforged, Pokémon
+            // Unbound) dont les fiches d'équipe sont stockées en clair :
+            // on les convertit en PK3 valides plutôt que de les rejeter.
+            if let Some(team) = mem.clear_party(l.party, l.count) {
+                return Sample {
+                    team: Some(Cow::Owned(team)),
+                    wild: None,
+                };
+            }
         }
         // Keep a validated address between reads. An incomplete write sends no
         // sample; a reappearing, valid party is picked up on the next due read.
@@ -353,6 +394,15 @@ impl Gba {
             wild: None,
         }
     }
+}
+
+/// Emplacement d'équipe vide : tous les octets à zéro, sauf éventuellement un
+/// 0xFF à 0x55 (marqueur Pokérus) que le jeu laisse dans les emplacements vides.
+fn is_empty_slot(record: &[u8]) -> bool {
+    record
+        .iter()
+        .enumerate()
+        .all(|(i, &b)| b == 0 || (i == 0x55 && b == 0xFF))
 }
 
 fn valid_pk3(record: &[u8]) -> bool {
@@ -641,5 +691,73 @@ mod tests {
             Some(starter.as_slice())
         );
         assert_eq!(gba.found, Some(relocated_party));
+    }
+
+    /// Zones RAM d'équipe extraites des états mGBA de Kanto Reforged et Pokémon
+    /// Unbound (compteur à 0x02024029, 600 octets à 0x02024284) : octet de
+    /// compteur suivi des 600 octets, comme dans les fixtures de romp-pkmem.
+    fn clear_zone(name: &str) -> &'static [u8] {
+        match name {
+            "unbound" => include_bytes!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../romp-pkmem/tests/fixtures/unbound_equipe.bin"
+            )),
+            "kanto" => include_bytes!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../romp-pkmem/tests/fixtures/kanto_reforged_equipe.bin"
+            )),
+            _ => unreachable!(),
+        }
+    }
+
+    #[test]
+    fn gba_hack_with_clear_party_emits_valid_pk3_team() {
+        // (fixture, espèce, niveau, PV) attendus après conversion.
+        for (name, species, level, hp) in [("unbound", 246u16, 10u8, 33u16), ("kanto", 1, 5, 19)] {
+            let zone = clear_zone(name);
+            let mut gba = Gba {
+                layout: None,
+                preferred: Some(FIRE_LEAF),
+                fire_leaf: true,
+                found: None,
+            };
+            let mut ewram = vec![0; 0x40000];
+            set(&mut ewram, FIRE_LEAF.count, &zone[..1]);
+            set(&mut ewram, FIRE_LEAF.party, &zone[1..]);
+            let team = gba
+                .read(&ewram, &[], true, false)
+                .team
+                .expect("équipe émise pour le hack en clair");
+            assert_eq!(team.len(), usize::from(zone[0]) * PK3_SIZE);
+            let record = &team[..PK3_SIZE];
+            // L'équipe émise passe le validateur vanilla existant.
+            assert!(valid_pk3(record));
+            let decoded = romp_pkmem::gen3::decode_party(record).unwrap();
+            assert_eq!(decoded.species, species);
+            assert_eq!(decoded.level, level);
+            assert_eq!(decoded.current_hp, hp);
+            assert_eq!(decoded.max_hp, hp);
+        }
+    }
+
+    #[test]
+    fn gba_clear_party_emits_nothing_when_invariants_fail() {
+        let zone = clear_zone("unbound");
+        let mut gba = Gba {
+            layout: None,
+            preferred: Some(FIRE_LEAF),
+            fire_leaf: true,
+            found: None,
+        };
+        let mut ewram = vec![0; 0x40000];
+        set(&mut ewram, FIRE_LEAF.count, &zone[..1]);
+        set(&mut ewram, FIRE_LEAF.party, &zone[1..]);
+        // Emplacement au-delà du compteur non vide : aucune émission douteuse.
+        let dirty = FIRE_LEAF.party + PK3_SIZE as u32;
+        ewram[(dirty - EWRAM) as usize] = 1;
+        assert!(gba.read(&ewram, &[], true, false).team.is_none());
+        // Compteur hors de 1..=6 : idem.
+        set(&mut ewram, FIRE_LEAF.count, &[7]);
+        assert!(gba.read(&ewram, &[], true, false).team.is_none());
     }
 }

@@ -169,6 +169,82 @@ fn unshuffle(bytes: &[u8], pid: u32, ot_id: u32) -> [u8; DATA_LEN] {
     out
 }
 
+/// Jeu de caractères de la génération 3 (version occidentale) : l'espace, puis
+/// les caractères graphiques 0xA1..=0xF4. 0xFF est le terminateur de chaîne.
+fn is_gen3_char(b: u8) -> bool {
+    b == 0x00 || (0xA1..=0xF4).contains(&b)
+}
+
+/// Détecte une fiche « en clair » de ROM hack : même champs hors données qu'un PK3
+/// vanilla, mais les 48 octets de données ne sont pas chiffrés (ordre fixe
+/// G A E M) et le checksum à 0x1C vaut 0. Un PK3 vanilla a un checksum non nul
+/// et reste traité par le chemin existant.
+pub fn looks_clear_pk3(bytes: &[u8]) -> bool {
+    if bytes.len() != PK3_PARTY_SIZE {
+        return false;
+    }
+    if u16_at(bytes, 0x20) == 0
+        || !(1..=100).contains(&bytes[0x54])
+        || bytes[0x13] & 3 != 2
+        || u16_at(bytes, 0x1C) != 0
+    {
+        return false;
+    }
+    let hp = u16_at(bytes, 0x56);
+    let max_hp = u16_at(bytes, 0x58);
+    if hp == 0 || hp > max_hp {
+        return false;
+    }
+    // Surnom valide terminé par 0xFF ; un surnom de 10 caractères n'a pas de
+    // terminateur, auquel cas les 10 octets doivent être des caractères valides.
+    let nick = &bytes[8..18];
+    match nick.iter().position(|&b| b == 0xFF) {
+        Some(end) => nick[..end].iter().all(|&b| is_gen3_char(b)),
+        None => nick.iter().all(|&b| is_gen3_char(b)),
+    }
+}
+
+/// Convertit une fiche en clair (données en ordre fixe G A E M, checksum nul) en
+/// fiche PK3 chiffrée vanilla équivalente : sous-structures placées selon
+/// `PID % 24`, chaque mot de 32 bits XOR la clé `PID ^ OT ID`, et checksum égal à
+/// la somme des mots de 16 bits des 48 octets de données EN CLAIR.
+pub fn pk3_from_clear(clear: &[u8]) -> Option<[u8; PK3_PARTY_SIZE]> {
+    if clear.len() != PK3_PARTY_SIZE {
+        return None;
+    }
+    let mut out = [0u8; PK3_PARTY_SIZE];
+    out.copy_from_slice(clear);
+    let pid = u32_at(clear, 0);
+    let key = pid ^ u32_at(clear, 4);
+    let data = &clear[DATA_START..DATA_START + DATA_LEN];
+    let order = ORDERS[(pid % 24) as usize];
+    for (slot, kind) in order.iter().enumerate() {
+        let src = match kind {
+            b'G' => 0,
+            b'A' => 1,
+            b'E' => 2,
+            _ => 3,
+        } * SUBSTRUCT_LEN;
+        for (j, word) in data[src..src + SUBSTRUCT_LEN]
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .enumerate()
+        {
+            let enc = u32_at(word, 0) ^ key;
+            let off = DATA_START + slot * SUBSTRUCT_LEN + j * 4;
+            out[off..off + 4].copy_from_slice(&enc.to_le_bytes());
+        }
+    }
+    let checksum = data
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .fold(0u16, |sum, c| sum.wrapping_add(u16_at(c, 0)));
+    out[0x1C..0x1E].copy_from_slice(&checksum.to_le_bytes());
+    Some(out)
+}
+
 /// Décode un Pokémon d'équipe de 100 octets, en vérifiant la somme de contrôle.
 pub fn decode_party(bytes: &[u8]) -> Result<Gen3Pokemon, Gen3Error> {
     if bytes.len() != PK3_PARTY_SIZE {
@@ -325,6 +401,26 @@ mod tests {
             Err(Gen3Error::BadChecksum { .. })
         ));
         assert_eq!(decode_party(&b[..80]), Err(Gen3Error::BadLength(80)));
+    }
+
+    #[test]
+    fn clear_round_trip_restores_encrypted_pk3() {
+        // Une fiche vanilla chiffrée, déchiffrée à la main (données en clair en
+        // ordre G A E M, checksum nul), puis reconstituée par pk3_from_clear,
+        // redonne exactement les octets d'origine.
+        for pid in [0u32, 7, 24_003, 0xDEAD_BEEF] {
+            let ot_id = 0x1234_5678u32;
+            let mut enc = build(pid, ot_id, 246, false);
+            enc[0x12] = 2;
+            enc[0x13] = 2;
+            let mut clear = enc;
+            clear[DATA_START..DATA_START + DATA_LEN].copy_from_slice(&unshuffle(&enc, pid, ot_id));
+            clear[0x1C..0x1E].fill(0);
+            assert!(looks_clear_pk3(&clear), "pid={pid:#x}");
+            assert!(!looks_clear_pk3(&enc), "vanilla rejeté, pid={pid:#x}");
+            assert_eq!(pk3_from_clear(&clear), Some(enc));
+        }
+        assert_eq!(pk3_from_clear(&[0u8; 99]), None);
     }
 
     #[test]
