@@ -5469,6 +5469,7 @@ dependencies = [
  "ringbuf",
  "romp-cheevos",
  "romp-libretro",
+ "romp-pkmem",
  "romp-proto",
  "sevenz-rust2",
  "sha1",
