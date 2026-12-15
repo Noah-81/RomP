@@ -22,6 +22,14 @@ remplace = "remplace"
 seconde = "seconde"
 sur = "sur"
 verifie = "verifie"
+ressemble = "ressemble"
+reste = "reste"
+reponse = "reponse"
+Limite = "Limite"
+limite = "limite"
+existant = "existant"
+complet = "complet"
+accepte = "accepte"
 
 [files]
 extend-exclude = ["*.png", "*.ico", "LICENSE", "crates/romp-cheevos/rcheevos", "crates/romp-pkmem", "crates/romp-runner/src/pkmem_bridge.rs", "crates/romp-runner/src/nuzlocke_gb.rs", "crates/romp-cheevos/libretro", "crates/romp-app/shaders", "crates/romp-app/translations/*/"]
