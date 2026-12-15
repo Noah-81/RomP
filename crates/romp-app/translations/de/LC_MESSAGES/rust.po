@@ -2368,3 +2368,78 @@ msgstr "Konnte GitHub nicht erreichen, um die Xbox-Festplatte herunterzuladen"
 msgid "The Xbox hard disk download did not match its checksum"
 msgstr "Der Download der Xbox-Festplatte stimmt nicht mit seiner Prüfsumme überein"
 
+#: crates/romp-app/src/achievements/mod.rs
+msgid "RetroAchievements sent an answer Rompagnons did not understand"
+msgstr "RetroAchievements hat eine Antwort geschickt, die Rompagnons nicht verstanden hat"
+
+#: crates/romp-app/src/app/settings.rs
+msgid "That folder holds Rompagnons' own files, so it can't be RomM's library. Nothing was changed."
+msgstr "Dieser Ordner enthält die eigenen Dateien von Rompagnons und kann daher nicht die RomM-Bibliothek sein. Es wurde nichts geändert."
+
+#: crates/romp-app/src/app/settings.rs
+msgid "This folder can't be opened right now. Until it can, Rompagnons downloads games as if no folder was set."
+msgstr "Dieser Ordner kann gerade nicht geöffnet werden. Bis das geht, lädt Rompagnons Spiele herunter, als wäre kein Ordner festgelegt."
+
+#: crates/romp-app/src/app/settings.rs
+msgid "No game was played in Rompagnons’ last five launches."
+msgstr "Bei den letzten fünf Starts von Rompagnons wurde kein Spiel gespielt."
+
+#: crates/romp-app/src/app/settings.rs
+msgid "The log couldn’t be copied. Use Show log and attach the Rompagnons log (romp.log) instead."
+msgstr "Das Protokoll konnte nicht kopiert werden. Nutze stattdessen Protokoll anzeigen und hänge das Rompagnons-Protokoll (romp.log) an."
+
+#: crates/romp-app/src/slots.rs
+msgid "On this computer only · pair Rompagnons to sync it"
+msgstr "Nur auf diesem Computer · kopple Rompagnons, um ihn zu synchronisieren"
+
+#: crates/romp-app/src/app/installs.rs
+msgid "This game isn't in Rompagnons' library."
+msgstr "Dieses Spiel ist nicht in der Bibliothek von Rompagnons."
+
+#: crates/romp-app/src/app/slots.rs
+msgid "Using the save from {}. It becomes Rompagnons' own the first time the game saves."
+msgstr "Der Spielstand von {} wird verwendet. Er gehört Rompagnons, sobald das Spiel zum ersten Mal speichert."
+
+#: crates/romp-app/src/console_settings.rs
+msgid "Vulkan is usually faster and sharper. Rompagnons switches to OpenGL by itself when Vulkan stops working."
+msgstr "Vulkan ist meist schneller und schärfer. Rompagnons wechselt von selbst zu OpenGL, wenn Vulkan nicht mehr funktioniert."
+
+#: crates/romp-app/src/console_settings.rs
+msgid "Internal resolution"
+msgstr "Interne Auflösung"
+
+#: crates/romp-app/src/download.rs
+msgid "This copy is in {0}'s own format ({1}), which Rompagnons can't play. A {2} copy of the game would play."
+msgstr "Diese Kopie liegt im eigenen Format von {0} vor ({1}), das Rompagnons nicht spielen kann. Eine Kopie des Spiels im Format {2} würde laufen."
+
+#: crates/romp-app/src/romm/client.rs
+msgid "This server runs RomM {version}. Rompagnons needs RomM 5.0 or newer."
+msgstr "Auf diesem Server läuft RomM {version}. Rompagnons benötigt RomM 5.0 oder neuer."
+
+#: crates/romp-app/src/rpcs3.rs
+msgid "Rompagnons plays PS3 games stored as a game folder, an ISO, or a zip or 7z of one, and this one is a {kind} file."
+msgstr "Rompagnons spielt PS3-Spiele, die als Spielordner, als ISO oder als Zip oder 7z davon vorliegen, und dieses ist eine {kind}-Datei."
+
+#: crates/romp-app/src/app/nuzlocke.rs
+msgid "{partner} of {player} died: {pokemon} must be removed"
+msgstr "{partner} von {player} ist gestorben: {pokemon} muss entfernt werden"
+
+#: crates/romp-app/src/app/nuzlocke.rs
+msgid "Live · {time}"
+msgstr "Live · {time}"
+
+#: crates/romp-app/src/app/nuzlocke.rs
+msgid "From the last save"
+msgstr "Letzter Speicherstand"
+
+#: crates/romp-app/src/app/nuzlocke.rs
+msgid "Tracking interrupted since {time}"
+msgstr "Verfolgung seit {time} unterbrochen"
+
+#: crates/romp-app/src/app/nuzlocke.rs
+msgid "horde"
+msgstr "Horde"
+
+#: crates/romp-app/src/self_update.rs
+msgid "The update's signature is missing or invalid"
+msgstr "Die Signatur des Updates fehlt oder ist ungültig"
