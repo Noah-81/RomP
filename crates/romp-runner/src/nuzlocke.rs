@@ -496,6 +496,10 @@ impl Watch {
         NuzlockeTeam {
             code: self.code.clone(),
             bytes: bytes.to_vec(),
+            // hack uniquement pour une équipe GBA lue en clair (CFRU : Kanto Reforged,
+            // Unbound) ; un hash SHA-1 inconnu avec fiches chiffrées (ROM randomisée)
+            // reste un jeu reconnu. GB/GBC, DS et 3DS restent des jeux reconnus.
+            hack: matches!(&self.source, Source::Gba(gba) if gba.is_hack()),
         }
     }
 }
@@ -1151,6 +1155,34 @@ mod tests {
     use romp_proto::msg::NuzlockeBattle3ds;
 
     type BattleFixture = (u16, u16, u16, u8, u8);
+
+    #[test]
+    fn a_known_ds_layout_is_not_a_hack() {
+        let layout = NuzlockeLayout {
+            gen: 4,
+            pointer: Some(2984),
+            offset: Some(32),
+            team: 180,
+            battle_status: None,
+            battle_team: None,
+            opponent: None,
+            opponent_trainer: None,
+            map: None,
+            parent_map: None,
+            battle_table: None,
+        };
+        let mut ram = vec![0; RAM_SIZE];
+        ram[2984..2988].copy_from_slice(&(RAM_BASE + 0x1000).to_le_bytes());
+        ram[0x1020..0x1024].copy_from_slice(&(RAM_BASE + 0x2000).to_le_bytes());
+        let start = 0x2000 + 180;
+        ram[start - 4] = 1;
+        ram[start] = 42;
+        let mut watch = Watch::with_layout("CPUF".into(), layout);
+        assert!(
+            matches!(watch.update(&mut TestRam(&ram), true, false), [Some(RunnerMsg::NuzlockeTeam(Some(team))), None]
+                         if !team.hack)
+        );
+    }
 
     #[test]
     fn reads_platinum_team_and_posts_only_changes() {

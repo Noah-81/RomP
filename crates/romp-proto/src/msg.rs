@@ -160,6 +160,14 @@ pub struct NuzlockeLayout {
 pub struct NuzlockeTeam {
     pub code: String,
     pub bytes: Vec<u8>,
+    /// True only when the team comes from a GBA hack whose party records are stored in
+    /// clear text (CFRU format: Kanto Reforged, Unbound): the Atelier then answers a
+    /// plain team follow-up, without the Nuzlocke mode. An unrecognized SHA-1 alone
+    /// (randomized ROM with vanilla encrypted records) keeps hack = false.
+    /// `default` is a safety net; app and runner always share the same
+    /// version, so the field is present on the wire.
+    #[serde(default)]
+    pub hack: bool,
 }
 
 /// One wild opponent of a 3DS battle, as the Atelier's horde format wants it.
@@ -397,6 +405,7 @@ mod tests {
             team: NuzlockeTeam {
                 code: "0004000000055E00".into(),
                 bytes: vec![1, 2, 3],
+                hack: false,
             },
             opponent: Vec::new(),
             map: 259,
@@ -422,6 +431,7 @@ mod tests {
             team: NuzlockeTeam {
                 code: "CPUF".into(),
                 bytes: vec![9],
+                hack: false,
             },
             opponent: vec![7; 236],
             map: 343,
@@ -431,6 +441,21 @@ mod tests {
         let bytes = postcard::to_stdvec(&RunnerMsg::NuzlockeEncounter(Some(ds.clone()))).unwrap();
         let back: RunnerMsg = postcard::from_bytes(&bytes).unwrap();
         assert_eq!(back, RunnerMsg::NuzlockeEncounter(Some(ds)));
+    }
+
+    #[test]
+    fn a_hack_team_round_trips_through_postcard() {
+        // L'app et le runner sont toujours la même version (l'app lance son propre
+        // binaire runner), donc le champ `hack` est toujours présent sur le fil ;
+        // `serde(default)` ne sert que de filet pour un message tronqué.
+        let team = NuzlockeTeam {
+            code: "BPEE".into(),
+            bytes: vec![1, 2, 3],
+            hack: true,
+        };
+        let bytes = postcard::to_stdvec(&RunnerMsg::NuzlockeTeam(Some(team.clone()))).unwrap();
+        let back: RunnerMsg = postcard::from_bytes(&bytes).unwrap();
+        assert_eq!(back, RunnerMsg::NuzlockeTeam(Some(team)));
     }
 
     #[test]

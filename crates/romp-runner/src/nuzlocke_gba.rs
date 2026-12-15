@@ -161,6 +161,9 @@ pub(super) struct Gba {
     preferred: Option<Layout>,
     fire_leaf: bool,
     found: Option<u32>,
+    /// True quand la dernière équipe émise provient de la conversion « fiche en clair »
+    /// (clear_party, format CFRU : Kanto Reforged, Unbound).
+    clear_team: bool,
 }
 
 #[derive(Default)]
@@ -316,8 +319,17 @@ impl Gba {
                 preferred: candidate.map(|(layout, _)| layout),
                 fire_leaf: code.starts_with("BPR") || code.starts_with("BPG"),
                 found: None,
+                clear_team: false,
             },
         ))
+    }
+
+    /// True quand la dernière équipe émise provient de la conversion « fiche en clair »
+    /// (format CFRU : Kanto Reforged, Unbound). Un SHA-1 non reconnu ne suffit PAS :
+    /// les ROM randomisées (hash inconnu mais fiches chiffrées vanilla, lues via
+    /// `preferred` ou par balayage) gardent hack = false et donc le mode Nuzlocke complet.
+    pub fn is_hack(&self) -> bool {
+        self.clear_team
     }
 
     pub fn has_battle(&self) -> bool {
@@ -336,6 +348,9 @@ impl Gba {
         encounter_due: bool,
     ) -> Sample<'a> {
         let mem = Memory { ewram, iwram };
+        // Seul un équipe lue en clair (CFRU) passe is_hack ; toute autre source
+        // (layout vanilla, `preferred` chiffré, balayage) reste hack = false.
+        self.clear_team = false;
         if let Some(layout) = self.layout {
             if let Some(team) = mem
                 .byte(layout.count)
@@ -375,7 +390,9 @@ impl Gba {
             // ROM hacks à base connue (BPRE 32 Mo : Kanto Reforged, Pokémon
             // Unbound) dont les fiches d'équipe sont stockées en clair :
             // on les convertit en PK3 valides plutôt que de les rejeter.
+            // Seule cette source passe le critère hack (voir is_hack).
             if let Some(team) = mem.clear_party(l.party, l.count) {
+                self.clear_team = true;
                 return Sample {
                     team: Some(Cow::Owned(team)),
                     wild: None,
@@ -565,6 +582,7 @@ mod tests {
             preferred: None,
             fire_leaf: false,
             found: None,
+            clear_team: false,
         };
         let mut ewram = vec![0; 0x40000];
         let first = pk3(8);
@@ -613,6 +631,7 @@ mod tests {
                 preferred: Some(layout),
                 fire_leaf: false,
                 found: None,
+                clear_team: false,
             }),
         );
         let mut ewram = vec![0; 0x40000];
@@ -669,6 +688,101 @@ mod tests {
     }
 
     #[test]
+    fn gba_is_hack_only_for_a_clear_party_team() {
+        // Un layout non reconnu par SHA-1 ne suffit pas : le critère hack ne vise que
+        // les équipes lues en clair (CFRU). Fiches chiffrées au hash inconnu = false.
+        let mut gba = Gba {
+            layout: None,
+            preferred: Some(FIRE_LEAF),
+            fire_leaf: true,
+            found: None,
+            clear_team: false,
+        };
+        assert!(!gba.is_hack());
+        // Fiches chiffrées vanilla, hash inconnu (ROM randomisée lue via `preferred`) :
+        // hack = false, le mode Nuzlocke complet est conservé.
+        let mut ewram = vec![0; 0x40000];
+        set(&mut ewram, FIRE_LEAF.count, &[1]);
+        set(&mut ewram, FIRE_LEAF.party, &pk3(5));
+        assert!(gba.read(&ewram, &[], true, false).team.is_some());
+        assert!(!gba.is_hack());
+        // Fiches en clair (CFRU) : hack = true.
+        let zone = clear_zone("kanto");
+        let mut ewram = vec![0; 0x40000];
+        set(&mut ewram, FIRE_LEAF.count, &zone[..1]);
+        set(&mut ewram, FIRE_LEAF.party, &zone[1..]);
+        assert!(gba.read(&ewram, &[], true, false).team.is_some());
+        assert!(gba.is_hack());
+    }
+
+    #[test]
+    fn team_packet_marks_hack_only_for_a_clear_party_team() {
+        // Hack CFRU (layout None, équipe en clair) : le paquet part avec hack = true.
+        let zone = clear_zone("kanto");
+        let mut watch = Watch::with_source(
+            "BPRF".into(),
+            Source::Gba(Gba {
+                layout: None,
+                preferred: Some(FIRE_LEAF),
+                fire_leaf: true,
+                found: None,
+                clear_team: false,
+            }),
+        );
+        let mut ewram = vec![0; 0x40000];
+        set(&mut ewram, FIRE_LEAF.count, &zone[..1]);
+        set(&mut ewram, FIRE_LEAF.party, &zone[1..]);
+        let [Some(RunnerMsg::NuzlockeTeam(Some(team))), None] =
+            watch.update_gba(&ewram, &[], true, false)
+        else {
+            panic!("équipe émise pour le hack en clair");
+        };
+        assert!(team.hack);
+        // ROM vanilla reconnue (layout Some) : hack = false.
+        let layout = EMERALD;
+        let mut watch = Watch::with_source(
+            "BPEE".into(),
+            Source::Gba(Gba {
+                layout: Some(layout),
+                preferred: Some(layout),
+                fire_leaf: false,
+                found: None,
+                clear_team: false,
+            }),
+        );
+        let mut ewram = vec![0; 0x40000];
+        set(&mut ewram, layout.count, &[1]);
+        set(&mut ewram, layout.party, &pk3(5));
+        let [Some(RunnerMsg::NuzlockeTeam(Some(team))), None] =
+            watch.update_gba(&ewram, &[], true, false)
+        else {
+            panic!("équipe émise pour la ROM vanilla");
+        };
+        assert!(!team.hack);
+        // ROM modifiée au hash inconnu mais fiches chiffrées vanilla (randomisée) :
+        // hack = false, le mode Nuzlocke complet est conservé côté Atelier.
+        let mut watch = Watch::with_source(
+            "BPRF".into(),
+            Source::Gba(Gba {
+                layout: None,
+                preferred: Some(FIRE_LEAF),
+                fire_leaf: true,
+                found: None,
+                clear_team: false,
+            }),
+        );
+        let mut ewram = vec![0; 0x40000];
+        set(&mut ewram, FIRE_LEAF.count, &[1]);
+        set(&mut ewram, FIRE_LEAF.party, &pk3(5));
+        let [Some(RunnerMsg::NuzlockeTeam(Some(team))), None] =
+            watch.update_gba(&ewram, &[], true, false)
+        else {
+            panic!("équipe émise pour la ROM randomisée");
+        };
+        assert!(!team.hack);
+    }
+
+    #[test]
     fn gba_hack_reusing_vanilla_header_has_no_battle_layout() {
         let mut bytes = vec![0; 0x1000000];
         bytes[0xAC..0xB0].copy_from_slice(b"BPEE");
@@ -691,6 +805,8 @@ mod tests {
             Some(starter.as_slice())
         );
         assert_eq!(gba.found, Some(relocated_party));
+        // Équipe chiffrée trouvée par balayage (hash inconnu) : pas un hack CFRU.
+        assert!(!gba.is_hack());
     }
 
     /// Zones RAM d'équipe extraites des états mGBA de Kanto Reforged et Pokémon
@@ -720,6 +836,7 @@ mod tests {
                 preferred: Some(FIRE_LEAF),
                 fire_leaf: true,
                 found: None,
+                clear_team: false,
             };
             let mut ewram = vec![0; 0x40000];
             set(&mut ewram, FIRE_LEAF.count, &zone[..1]);
@@ -728,6 +845,7 @@ mod tests {
                 .read(&ewram, &[], true, false)
                 .team
                 .expect("équipe émise pour le hack en clair");
+            assert!(gba.is_hack()); // fiches en clair (CFRU) : critère hack rempli
             assert_eq!(team.len(), usize::from(zone[0]) * PK3_SIZE);
             let record = &team[..PK3_SIZE];
             // L'équipe émise passe le validateur vanilla existant.
@@ -748,6 +866,7 @@ mod tests {
             preferred: Some(FIRE_LEAF),
             fire_leaf: true,
             found: None,
+            clear_team: false,
         };
         let mut ewram = vec![0; 0x40000];
         set(&mut ewram, FIRE_LEAF.count, &zone[..1]);

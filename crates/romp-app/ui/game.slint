@@ -70,6 +70,8 @@ component NuzlockeEncounterCard inherits Rectangle {
 
 component NuzlockeCard inherits Rectangle {
     in property <NuzlockeMember> member;
+    /// Suivi d'équipe seul (ROM hack) : aucune zone de rencontre sur les cartes.
+    in property <bool> suivi-seul;
     property <bool> has-health: root.member.hp-max > 0 && root.member.hp >= 0 && root.member.hp <= root.member.hp-max;
     property <color> health-color: root.member.knocked-out || root.member.hp * 3 <= root.member.hp-max ? Theme.danger : Theme.success;
     property <bool> compact: root.height < 62px;
@@ -107,7 +109,7 @@ component NuzlockeCard inherits Rectangle {
                 color: root.member.over-level-cap ? Theme.warning : Theme.text-secondary;
                 overflow: elide;
             }
-            if root.height >= 58px && root.member.zone != "": Text {
+            if !root.suivi-seul && root.height >= 58px && root.member.zone != "": Text {
                 text: root.member.zone;
                 font-size: 9px;
                 color: Theme.text-secondary;
@@ -150,10 +152,13 @@ component NuzlockePanel inherits Rectangle {
     in property <bool> unverified;
     in property <NuzlockeEncounterRow> encounter;
     in property <bool> demarre;
+    /// Suivi d'équipe seul (ROM hack) : pas de bouton démarrer, pas de plafond,
+    /// pas de carte de rencontre.
+    in property <bool> suivi-seul;
     callback start-nuzlocke();
-    property <length> header-height: root.cap == "" ? 22px : 40px;
-    property <length> encounter-height: root.encounter.name == "" ? 0px : 54px;
-    property <bool> can-start: !root.demarre && root.team.length > 0;
+    property <length> header-height: root.cap == "" || root.suivi-seul ? 22px : 40px;
+    property <length> encounter-height: root.encounter.name == "" || root.suivi-seul ? 0px : 54px;
+    property <bool> can-start: !root.demarre && root.team.length > 0 && !root.suivi-seul;
     property <length> start-height: root.can-start ? 30px : 0px;
     // Une seule colonne dans une bande étroite : à deux, les cartes passent sous 112 px
     // et perdent leur sprite.
@@ -170,7 +175,7 @@ component NuzlockePanel inherits Rectangle {
         overflow: elide;
         text: root.status;
     }
-    if root.cap != "": Text {
+    if root.cap != "" && !root.suivi-seul: Text {
         y: 22px;
         width: parent.width;
         height: 18px;
@@ -200,6 +205,7 @@ component NuzlockePanel inherits Rectangle {
     }
     for member[i] in root.team: NuzlockeCard {
         member: member;
+        suivi-seul: root.suivi-seul;
         width: max(0px, (parent.width - 12px - (parent.columns - 1) * 4px) / parent.columns);
         height: min(70px, max(0px, (parent.height - parent.header-height - parent.encounter-height - parent.start-height) / parent.team-rows - 4px));
         x: 6px + mod(i, parent.columns) * (self.width + 4px);
@@ -305,8 +311,10 @@ component NuzlockeSingleTeam inherits Rectangle {
     in property <[NuzlockeMember]> team;
     in property <bool> column;
     in property <bool> demarre;
+    /// Suivi d'équipe seul (ROM hack) : pas de bouton démarrer.
+    in property <bool> suivi-seul;
     callback start-nuzlocke();
-    property <bool> can-start: !root.demarre && root.team.length > 0;
+    property <bool> can-start: !root.demarre && root.team.length > 0 && !root.suivi-seul;
     clip: true;
     VerticalLayout {
         padding: 4px;
@@ -1092,6 +1100,8 @@ export component GameWindow inherits Window {
     in property <NuzlockeEncounterRow> nuzlocke-encounter;
     in property <int> nuzlocke-encounter-revision;
     in property <bool> nuzlocke-demarre: true;
+    /// ROM hack : le panneau n'est qu'un suivi d'équipe (pas de mode Nuzlocke).
+    in property <bool> nuzlocke-suivi-seul: false;
     in property <string> nuzlocke-notice;
     callback start-nuzlocke();
     in property <float> aspect: 4 / 3;
@@ -1242,6 +1252,7 @@ export component GameWindow inherits Window {
             unverified: root.nuzlocke-unverified;
             encounter: root.nuzlocke-encounter;
             demarre: root.nuzlocke-demarre;
+            suivi-seul: root.nuzlocke-suivi-seul;
             start-nuzlocke => { root.start-nuzlocke(); }
         }
 
@@ -1261,6 +1272,7 @@ export component GameWindow inherits Window {
             unverified: root.nuzlocke-unverified;
             encounter: root.nuzlocke-encounter;
             demarre: root.nuzlocke-demarre;
+            suivi-seul: root.nuzlocke-suivi-seul;
             start-nuzlocke => { root.start-nuzlocke(); }
         }
 
@@ -1281,6 +1293,7 @@ export component GameWindow inherits Window {
             unverified: root.nuzlocke-unverified;
             encounter: root.nuzlocke-encounter;
             demarre: root.nuzlocke-demarre;
+            suivi-seul: root.nuzlocke-suivi-seul;
             start-nuzlocke => { root.start-nuzlocke(); }
         }
 
@@ -1293,9 +1306,10 @@ export component GameWindow inherits Window {
             x: frame.x + frame.width - self.width - 4px;
             y: frame.y + 4px;
             width: 42px;
-            height: min(frame.height - 8px, 8px + root.nuzlocke-team.length * 44px + (root.nuzlocke-demarre ? 0px : 30px));
+            height: min(frame.height - 8px, 8px + root.nuzlocke-team.length * 44px + (root.nuzlocke-demarre || root.nuzlocke-suivi-seul ? 0px : 30px));
             team: root.nuzlocke-team;
             demarre: root.nuzlocke-demarre;
+            suivi-seul: root.nuzlocke-suivi-seul;
             start-nuzlocke => { root.start-nuzlocke(); }
         }
 

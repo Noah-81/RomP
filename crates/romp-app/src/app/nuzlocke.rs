@@ -39,6 +39,10 @@ struct Panel {
     /// Absent on an older server, where the run is then considered started.
     #[serde(default = "started_by_default")]
     demarre: bool,
+    /// True when the team comes from a ROM hack: a plain team follow-up, without the
+    /// Nuzlocke mode (no level cap, no encounter). Absent or false for a normal game.
+    #[serde(default)]
+    suivi_seul: bool,
 }
 
 #[derive(Deserialize)]
@@ -496,7 +500,13 @@ impl Controller {
 }
 
 fn team_body(team: &NuzlockeTeam) -> serde_json::Value {
-    serde_json::json!({ "code": team.code, "equipe": STANDARD.encode(&team.bytes) })
+    let mut body = serde_json::json!({ "code": team.code, "equipe": STANDARD.encode(&team.bytes) });
+    // Uniquement pour une ROM hack : le champ reste absent pour un jeu reconnu,
+    // donc un ancien Atelier qui ne le connaît pas continue de marcher.
+    if team.hack {
+        body["hack"] = serde_json::json!(true);
+    }
+    body
 }
 
 async fn send_encounter(
@@ -558,7 +568,10 @@ async fn send_team(
         match client.send(request).await {
             Ok(response) => {
                 let panel: Option<Panel> = response.json().await.ok().flatten();
-                tracing::info!(reponse = panel.is_some(), "équipe Nuzlocke envoyée à l'Atelier");
+                tracing::info!(
+                    reponse = panel.is_some(),
+                    "équipe Nuzlocke envoyée à l'Atelier"
+                );
                 return panel;
             }
             Err(Error::Unreachable | Error::Status(429 | 500..=599)) => {
@@ -598,6 +611,8 @@ async fn show_panel(
     };
     let unverified = panel.as_ref().is_some_and(|p| p.verifie == Some(false));
     let demarre = panel.as_ref().is_some_and(|p| p.demarre) || soul.demarre;
+    // ROM hack : suivi d'équipe seul, sans mode Nuzlocke.
+    let suivi_seul = panel.as_ref().is_some_and(|p| p.suivi_seul);
     let cap = panel.as_ref().and_then(|p| p.plafond.as_ref());
     let cap_level = cap.map(|cap| cap.niveau);
     let cap_label = cap.map(cap_text).unwrap_or_default();
@@ -632,7 +647,13 @@ async fn show_panel(
                     level: pokemon.niveau.unwrap_or(0),
                     over_level_cap: exceeds_cap(pokemon.niveau, cap_level),
                     ability: pokemon.talent.unwrap_or_default().into(),
-                    zone: pokemon.zone_rencontre.unwrap_or_default().into(),
+                    // En suivi seul, aucune zone de rencontre n'est affichée.
+                    zone: if suivi_seul {
+                        String::new()
+                    } else {
+                        pokemon.zone_rencontre.unwrap_or_default()
+                    }
+                    .into(),
                     hp: pokemon.pv.unwrap_or(-1),
                     hp_max: pokemon.pv_max.unwrap_or(0),
                     knocked_out: pokemon.mort,
@@ -646,6 +667,7 @@ async fn show_panel(
         window.set_nuzlocke_status_kind(status_kind);
         window.set_nuzlocke_unverified(unverified);
         window.set_nuzlocke_demarre(demarre);
+        window.set_nuzlocke_suivi_seul(suivi_seul);
     });
 }
 
@@ -695,6 +717,33 @@ mod tests {
             cap_text(&panel.plafond.unwrap()),
             "Level cap: Lv. 15 (Roxanne)"
         );
+    }
+
+    #[test]
+    fn suivi_seul_defaults_to_false_and_reads_true() {
+        // Champ absent (jeu normal ou ancien Atelier) : false.
+        let data = serde_json::json!({"sprites": "generation-iii/emerald", "equipe": []});
+        let panel: Panel = serde_json::from_value(data.clone()).unwrap();
+        assert!(!panel.suivi_seul);
+        let mut data = data;
+        data["suivi_seul"] = serde_json::json!(true);
+        let panel: Panel = serde_json::from_value(data).unwrap();
+        assert!(panel.suivi_seul);
+    }
+
+    #[test]
+    fn team_body_sends_hack_only_for_a_rom_hack() {
+        let team = NuzlockeTeam {
+            code: "BPEE".into(),
+            bytes: vec![1, 2, 3],
+            hack: false,
+        };
+        let body = team_body(&team);
+        assert!(body.get("hack").is_none());
+        assert_eq!(body["code"], "BPEE");
+        let team = NuzlockeTeam { hack: true, ..team };
+        let body = team_body(&team);
+        assert_eq!(body["hack"], serde_json::json!(true));
     }
 
     fn entry(pid: u32, partenaire: &str) -> SoulLinkEntry {
