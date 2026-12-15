@@ -24,4 +24,4 @@ sur = "sur"
 verifie = "verifie"
 
 [files]
-extend-exclude = ["*.png", "*.ico", "LICENSE", "crates/romp-cheevos/rcheevos", "crates/romp-cheevos/libretro", "crates/romp-app/shaders", "crates/romp-app/translations/*/"]
+extend-exclude = ["*.png", "*.ico", "LICENSE", "crates/romp-cheevos/rcheevos", "crates/romp-pkmem", "crates/romp-runner/src/pkmem_bridge.rs", "crates/romp-cheevos/libretro", "crates/romp-app/shaders", "crates/romp-app/translations/*/"]

@@ -1,5 +1,5 @@
 mod nuzlocke;
-// Pont romp-pkmem pas encore branché sur la boucle d'émulation.
+// Passerelle romp-pkmem pas encore branché sur la boucle d'émulation.
 #[allow(dead_code)]
 mod pkmem_bridge;
 
