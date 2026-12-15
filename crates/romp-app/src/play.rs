@@ -601,9 +601,20 @@ fn game_geometry(window_width: f32, window_height: f32, aspect: f32) -> GameGeom
         width: screens.width * (2.0 / 7.0),
         height: screens.height / 2.0,
     };
+    // Single-screen consoles have no free corner in the game image: the letterbox
+    // band beside the image is where their Nuzlocke team column goes, when wide enough.
+    let free_right = (window_width - frame.x - frame.width).max(0.0);
+    let side_panel = GameRect {
+        x: frame.x + frame.width,
+        y: 0.0,
+        width: free_right,
+        height: window_height,
+    };
     GameGeometry {
         frame,
         large_top_panel,
+        side_panel,
+        free_right,
     }
 }
 
@@ -2804,6 +2815,51 @@ mod tests {
         assert_eq!((p.x, p.width), (870.0, 160.0));
         assert!((p.y - 20.0).abs() < 0.001);
         assert!((p.height - 120.0).abs() < 0.001);
+    }
+
+    /// The side column needs a right band of at least this many pixels, as game.slint
+    /// decides with `geometry.free-right >= 150`.
+    const SINGLE_SIDE_MIN: f32 = 150.0;
+
+    #[test]
+    fn gb_in_a_wide_window_leaves_a_side_band_wide_enough_for_the_team_column() {
+        // GB/GBC are 10:9: in a 16:9 window the image is 1200 wide, with 360 px bands.
+        let layout = game_geometry(1920.0, 1080.0, 10.0 / 9.0);
+        let f = layout.frame;
+        assert!((f.x - 360.0).abs() < 0.001);
+        assert!((f.width - 1200.0).abs() < 0.001);
+        assert!((layout.free_right - 360.0).abs() < 0.001);
+        assert!(layout.free_right >= SINGLE_SIDE_MIN);
+        let p = layout.side_panel;
+        assert!((p.x - 1560.0).abs() < 0.001);
+        assert!((p.y - 0.0).abs() < 0.001);
+        assert!((p.width - 360.0).abs() < 0.001);
+        assert!((p.height - 1080.0).abs() < 0.001);
+        // The band hugs the right edge of the window and starts at the image's right edge.
+        assert!((p.x + p.width - 1920.0).abs() < 0.001);
+        assert!((p.x - (f.x + f.width)).abs() < 0.001);
+    }
+
+    #[test]
+    fn gba_in_a_matching_window_leaves_too_narrow_a_band_for_the_column() {
+        // GBA is 3:2: in a 1280x720 window the image is 1080 wide, bands are 100 px,
+        // under the threshold, so the team falls back to the corner strip.
+        let layout = game_geometry(1280.0, 720.0, 3.0 / 2.0);
+        let f = layout.frame;
+        assert!((f.x - 100.0).abs() < 0.001);
+        assert!((layout.free_right - 100.0).abs() < 0.001);
+        assert!(layout.free_right < SINGLE_SIDE_MIN);
+        let p = layout.side_panel;
+        assert!((p.x - 1180.0).abs() < 0.001);
+        assert!((p.width - 100.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn a_window_exactly_as_wide_as_the_image_leaves_no_side_band() {
+        let layout = game_geometry(960.0, 720.0, 4.0 / 3.0);
+        assert!((layout.free_right - 0.0).abs() < 0.001);
+        assert!((layout.side_panel.width - 0.0).abs() < 0.001);
+        assert!((layout.side_panel.x - 960.0).abs() < 0.001);
     }
 
     #[test]

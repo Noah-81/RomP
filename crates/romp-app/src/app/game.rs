@@ -1659,7 +1659,8 @@ impl Controller {
         match play::launch(options, on_closed, open_controllers) {
             Ok(running) => {
                 if matches!(core.id, "melondsds" | "azahar")
-                    || (core.id == "mgba" && detail.platform_slug == "gba")
+                    || (core.id == "mgba"
+                        && matches!(detail.platform_slug.as_str(), "gb" | "gbc" | "gba"))
                 {
                     self.watch_nuzlocke(detail.id, &running, core.id == "mgba");
                 }

@@ -81,6 +81,9 @@ struct Pokemon {
     surnom: String,
     niveau: Option<i32>,
     talent: Option<String>,
+    /// Where the Pokemon was met (route, area); absent until the Atelier provides it.
+    #[serde(default)]
+    zone_rencontre: Option<String>,
     pv: Option<i32>,
     pv_max: Option<i32>,
     mort: bool,
@@ -254,7 +257,9 @@ impl SpriteCache {
 }
 
 impl Controller {
-    pub(super) fn watch_nuzlocke(&self, rom_id: i64, running: &RunningGame, gba: bool) {
+    /// `single` is true for a single-screen console (GB, GBC, GBA): the team panel then
+    /// sits beside the game image instead of in a free corner of it.
+    pub(super) fn watch_nuzlocke(&self, rom_id: i64, running: &RunningGame, single: bool) {
         if self.offline.get() {
             return;
         }
@@ -348,7 +353,7 @@ impl Controller {
         let start_state = soul_tx.subscribe();
         let rt = self.shared.rt.handle().clone();
         if let Some(window) = window.upgrade() {
-            window.set_nuzlocke_gba(gba);
+            window.set_nuzlocke_single(single);
             window.on_start_nuzlocke(move || {
                 let path = format!("/echanges/api/nuzlocke/{rom_id}/demarrer");
                 let client = start_client.clone();
@@ -620,6 +625,7 @@ async fn show_panel(
                     level: pokemon.niveau.unwrap_or(0),
                     over_level_cap: exceeds_cap(pokemon.niveau, cap_level),
                     ability: pokemon.talent.unwrap_or_default().into(),
+                    zone: pokemon.zone_rencontre.unwrap_or_default().into(),
                     hp: pokemon.pv.unwrap_or(-1),
                     hp_max: pokemon.pv_max.unwrap_or(0),
                     knocked_out: pokemon.mort,
