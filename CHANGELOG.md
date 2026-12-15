@@ -4,9 +4,18 @@ All notable changes to Rompagnons are listed here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-12-13
+
 ### Added
 
 - Windows: a standard installer, Rompagnons-Setup-x86_64.exe, built by the CI from the same content as the zip. It installs per user, without admin rights, into %LOCALAPPDATA%\Programs\Rompagnons, with Start Menu and optional desktop shortcuts and an entry in Add or Remove Programs. Uninstalling removes the program files but keeps the data folder %LOCALAPPDATA%\Romp. The built-in updater keeps updating the installed folder in place.
+- Remap controls on a picture of the controller for each supported system. Choose a button on the picture, then press the key or gamepad button to bind to it. Extra controls appear beside the picture, and the list view is still available.
+- On RomM 5.5, browse server save history on a fresh install and choose or create a named playthrough with its own saves.
+- Play a library translation patch or hack on a supported cartridge game through RomM 5.5. The original game and its saves stay available.
+- Filter the library for games listed for two or more players, or four or more.
+- Steam achievements, hidden descriptions and worldwide unlock rates appear on a game’s page when RomM 5.5.2 supplies them.
+
+- If you own PICO-8, RomP can start your PICO-8 games in it instead of FAKE-08, for carts FAKE-08 doesn't run well. Set **Emulator** to PICO-8 under **PICO-8** in the Consoles part of Settings. RomP looks for PICO-8 where it is usually installed, and you can say where it is if it's somewhere else. It opens in a window of its own: RomP's looks, menu and save sync don't reach it, and what its games save is kept apart from FAKE-08's. Leave it with Ctrl+Q, or Alt+F4 on Windows.
 - PS Vita games play, on Vita3K, straight from their zip or .vpk. RomP fetches the Vita's system software from RomM and installs it on the first play; in-game saves sync with RomM. On Apple Silicon Macs the core comes from RomP's own build, as for PS2. .pkg games aren't supported.
 - RPCS3 and xemu keep themselves up to date: when you play, RomP installs a newer version first if there is one, checking once a day, and removes the old one. If the update fails, the game plays with the version you have.
 - Saves that fail to reach RomM are tried again until they do, every few minutes and the next time RomP starts, also after quitting in the middle of a sync. Quitting while a save is uploading waits for it, showing which game is syncing, with a button to quit at once.
@@ -16,11 +25,16 @@ All notable changes to Rompagnons are listed here. The format follows [Keep a Ch
 - The AppImage can also be updated by AppImageUpdate, Gear Lever and other AppImage tools, which download only what changed. The nightly AppImage updates to the next nightly.
 - Games on RomM's Videopac+ G7400 platform play, on O2EM, the emulator that already plays the Odyssey 2 and Videopac G7000. RomP starts them with the best BIOS in that platform's firmware on RomM: g7400.bin, then jopac.bin, c52.bin and o2rom.bin. ([#74](https://github.com/RompEmu/RomP/issues/74))
 - Brazilian Portuguese joins the languages RomP is being translated into on [Crowdin](https://crowdin.com/project/romp), and can be chosen under Language in the General part of Settings. Strings not translated yet show in English.
-- On RomM 5.5, a save from another emulator arrives converted for RomP's own, for Nintendo DS, Game Boy Advance, Mega Drive, Master System and Game Gear.
+- On RomM 5.5, a save from another emulator arrives converted for RomP's own, for Nintendo DS, Game Boy Advance, Mega Drive, 32X, Master System and Game Gear.
+- A 32X game's save made in another emulator can be brought into RomP, as a Mega Drive one already could.
 - NAOMI and Atomiswave arcade games play, on Flycast, from folders RomM 5.5 files as `naomi`, `naomi2`, `naomigd` or `atomiswave`.
 - On RomM 5.5, a game's in-game save and its save states sync together. When two devices changed a save, RomP still asks which to keep, and the one not chosen stays in the game's history on RomM.
 - On RomM 5.5, a game's page shows its save history, where an earlier save can be restored or pinned. Older RomM versions keep working as before, without it.
 - Update RomP on every device that syncs with a RomM 5.5 server: save states no longer reach older versions of RomP there.
+- Disc games kept in a zip or .7z can stay unpacked between launches, so they start at once after the first time. Turn on Keep unpacked discs in Settings; it is off by default because an unpacked disc takes as much room as the disc itself. Removing a game or turning the setting off frees the space.
+- The consoles in the sidebar can be ordered by name, oldest first or newest first, under Console order in Settings. Release years come from RomM 5.5 or newer; consoles without one come last.
+- New looks: Smoothed pixel art for consoles drawn in pixels, Sharpened 3D for PlayStation, N64, PS2, GameCube, Wii, Dreamcast, NAOMI, Atomiswave, Saturn, PSP, DS, 3DS and Vita games, VHS tape wherever CRT is offered, and Vector glow for the Vectrex, which now starts with it.
+- The CRT look has a Signal setting, Clean or Composite; handheld screens can turn on Ghosting, which leaves a fading trace as their LCDs did; and PSP games can show the colours of the PSP's screen under Colours, Vivid as before by default.
 
 ### Changed
 
@@ -29,6 +43,10 @@ All notable changes to Rompagnons are listed here. The format follows [Keep a Ch
 
 ### Fixed
 
+- In Settings → Players → Customize, each supported system now shows its own controller buttons, including six-button Sega pads and the Nintendo 64 C buttons. ([#83](https://github.com/RompEmu/RomP/issues/83))
+
+- A game added to RomM as a physical copy, or one whose file has gone missing on the server, no longer offers a Download that could only fail. Its page says why there is nothing to download, and a game sent to RomP from RomM with no file is turned down with that reason. A game downloaded before its file went missing still plays.
+- A save from another emulator that was uploaded to RomM as a zip is no longer copied in still zipped, where the game couldn't read it. RomP says it can't read that save and leaves yours alone. RomM 5.5 unpacks such a save itself.
 - PS2 games keep the shaders they have compiled between launches, instead of compiling them again every time and stuttering in each new area. The sandbox refused the emulator's cache folder; it can now write there, and still not to the BIOS beside it. Nintendo 64 games get the same for Mupen64Plus-Next's own files. ([#72](https://github.com/RompEmu/RomP/issues/72))
 - On a Mac, emulators can find the cache folder macOS keeps for each user, where graphics drivers store the shaders they have compiled. The sandbox refused the two system services that say where that folder is, so a driver could ask many times a second and never get an answer. ([#75](https://github.com/RompEmu/RomP/issues/75))
 - On Linux, a graphics driver can write its shader cache when `XDG_CACHE_HOME` puts the cache folder somewhere other than `~/.cache`. The sandbox allowed only `~/.cache`.
@@ -416,7 +434,8 @@ First release, for macOS and Linux.
 - Two windows for Nintendo DS screens, and rotated screens for vertical arcade games.
 - Interface sizes of 1x, 1.5x and 2x, and the window, last view and scroll position remembered between runs.
 
-[Unreleased]: https://github.com/RompEmu/RomP/compare/v0.23.1...HEAD
+[Unreleased]: https://github.com/RompEmu/RomP/compare/v0.24.0...HEAD
+[0.24.0]: https://github.com/RompEmu/RomP/compare/v0.23.1...v0.24.0
 [0.23.1]: https://github.com/RompEmu/RomP/compare/v0.23.0...v0.23.1
 [0.23.0]: https://github.com/RompEmu/RomP/compare/v0.22.0...v0.23.0
 [0.22.0]: https://github.com/RompEmu/RomP/compare/v0.21.0...v0.22.0

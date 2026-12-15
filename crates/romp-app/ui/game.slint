@@ -4,7 +4,7 @@ import { SlotCard, SlotPicture } from "slots.slint";
 import { Button } from "button.slint";
 import { ScrollView } from "std-widgets.slint";
 export struct GameRect { x: float, y: float, width: float, height: float }
-export struct GameGeometry { frame: GameRect, large-top-panel: GameRect }
+export struct GameGeometry { frame: GameRect, large-top-panel: GameRect, side-panel: GameRect, free-right: float }
 export struct PortRow { label: string, device: string }
 export struct LookRow { label: string, value: string }
 export struct KeyRow { name: string, binding: string, waiting: bool }
@@ -14,6 +14,8 @@ export struct NuzlockeMember {
     level: int,
     over-level-cap: bool,
     ability: string,
+    /// Route or area where the Pokémon was met, empty when unknown.
+    zone: string,
     hp: int,
     hp-max: int,
     knocked-out: bool,
@@ -68,6 +70,8 @@ component NuzlockeEncounterCard inherits Rectangle {
 
 component NuzlockeCard inherits Rectangle {
     in property <NuzlockeMember> member;
+    /// Suivi d'équipe seul (ROM hack) : aucune zone de rencontre sur les cartes.
+    in property <bool> suivi-seul;
     property <bool> has-health: root.member.hp-max > 0 && root.member.hp >= 0 && root.member.hp <= root.member.hp-max;
     property <color> health-color: root.member.knocked-out || root.member.hp * 3 <= root.member.hp-max ? Theme.danger : Theme.success;
     property <bool> compact: root.height < 62px;
@@ -103,6 +107,12 @@ component NuzlockeCard inherits Rectangle {
                     + root.member.ability;
                 font-size: root.compact ? 9px : 10px;
                 color: root.member.over-level-cap ? Theme.warning : Theme.text-secondary;
+                overflow: elide;
+            }
+            if !root.suivi-seul && root.height >= 58px && root.member.zone != "": Text {
+                text: root.member.zone;
+                font-size: 9px;
+                color: Theme.text-secondary;
                 overflow: elide;
             }
             Text {
@@ -142,12 +152,18 @@ component NuzlockePanel inherits Rectangle {
     in property <bool> unverified;
     in property <NuzlockeEncounterRow> encounter;
     in property <bool> demarre;
+    /// Suivi d'équipe seul (ROM hack) : pas de bouton démarrer, pas de plafond,
+    /// pas de carte de rencontre.
+    in property <bool> suivi-seul;
     callback start-nuzlocke();
-    property <length> header-height: root.cap == "" ? 22px : 40px;
-    property <length> encounter-height: root.encounter.name == "" ? 0px : 54px;
-    property <bool> can-start: !root.demarre && root.team.length > 0;
+    property <length> header-height: root.cap == "" || root.suivi-seul ? 22px : 40px;
+    property <length> encounter-height: root.encounter.name == "" || root.suivi-seul ? 0px : 54px;
+    property <bool> can-start: !root.demarre && root.team.length > 0 && !root.suivi-seul;
     property <length> start-height: root.can-start ? 30px : 0px;
-    property <int> team-rows: max(1, ceil(root.team.length / 2));
+    // Une seule colonne dans une bande étroite : à deux, les cartes passent sous 112 px
+    // et perdent leur sprite.
+    property <int> columns: root.width >= 250px ? 2 : 1;
+    property <int> team-rows: max(1, ceil(root.team.length / root.columns));
     if root.status != "": Text {
         y: 0px;
         width: parent.width;
@@ -159,7 +175,7 @@ component NuzlockePanel inherits Rectangle {
         overflow: elide;
         text: root.status;
     }
-    if root.cap != "": Text {
+    if root.cap != "" && !root.suivi-seul: Text {
         y: 22px;
         width: parent.width;
         height: 18px;
@@ -189,10 +205,11 @@ component NuzlockePanel inherits Rectangle {
     }
     for member[i] in root.team: NuzlockeCard {
         member: member;
-        width: max(0px, (parent.width - 16px) / 2);
+        suivi-seul: root.suivi-seul;
+        width: max(0px, (parent.width - 12px - (parent.columns - 1) * 4px) / parent.columns);
         height: min(70px, max(0px, (parent.height - parent.header-height - parent.encounter-height - parent.start-height) / parent.team-rows - 4px));
-        x: 6px + mod(i, 2) * (self.width + 4px);
-        y: parent.header-height + parent.encounter-height + floor(i / 2) * (self.height + 4px);
+        x: 6px + mod(i, parent.columns) * (self.width + 4px);
+        y: parent.header-height + parent.encounter-height + floor(i / parent.columns) * (self.height + 4px);
     }
     if root.can-start: start-button := Rectangle {
         // Pointer only: the panel is declared above the game's TouchArea, so the click
@@ -232,6 +249,126 @@ component NuzlockePanel inherits Rectangle {
             font-size: 11px;
             font-weight: 600;
             overflow: elide;
+        }
+    }
+}
+
+/// One team member as a bare chip on a single-screen console: sprite, name and HP
+/// bar, with a border tint for K.O., removal or over-level-cap.
+component NuzlockeSpriteChip inherits Rectangle {
+    in property <NuzlockeMember> member;
+    /// The side column is wide enough for names; the corner strip is sprite-only.
+    in property <bool> show-text;
+    property <bool> has-health: root.member.hp-max > 0 && root.member.hp >= 0 && root.member.hp <= root.member.hp-max;
+    property <color> health-color: root.member.knocked-out || root.member.hp * 3 <= root.member.hp-max ? Theme.danger : Theme.success;
+    border-radius: 4px;
+    border-width: 1px;
+    border-color: root.member.knocked-out || root.member.to-remove ? Theme.danger :
+        root.member.over-level-cap ? Theme.warning : Theme.border-subtle.with-alpha(0.4);
+    background: Theme.scrim-strong.with-alpha(0.35);
+    clip: true;
+    VerticalLayout {
+        padding: 3px;
+        spacing: 2px;
+        alignment: center;
+        Image {
+            source: root.member.sprite;
+            width: root.show-text ? 32px : 28px;
+            height: root.show-text ? 32px : 26px;
+            image-fit: contain;
+            image-rendering: pixelated;
+        }
+        if root.show-text: Text {
+            text: root.member.name
+                + (root.member.knocked-out ? " · K.O." : "")
+                + (root.member.to-remove ? " · " + @tr("To remove") : "");
+            font-size: 10px;
+            font-weight: 600;
+            color: root.member.knocked-out || root.member.to-remove ? Theme.danger : Theme.text-strong;
+            overflow: elide;
+        }
+        if root.has-health: Rectangle {
+            height: 3px;
+            border-radius: 1.5px;
+            background: Theme.border-subtle.with-alpha(0.6);
+            Rectangle {
+                x: 0px;
+                y: 0px;
+                height: parent.height;
+                width: parent.width * root.member.hp / max(1, root.member.hp-max);
+                border-radius: 1.5px;
+                background: root.health-color;
+            }
+        }
+    }
+}
+
+/// The team on a single-screen console (GB, GBC, GBA), which has no free corner in
+/// its game image: a column in the window's black side band when the letterbox
+/// leaves one wide enough, else a slim strip in the top-right corner of the image.
+/// Only the start button takes the pointer; the chips let clicks through to the game.
+component NuzlockeSingleTeam inherits Rectangle {
+    in property <[NuzlockeMember]> team;
+    in property <bool> column;
+    in property <bool> demarre;
+    /// Suivi d'équipe seul (ROM hack) : pas de bouton démarrer.
+    in property <bool> suivi-seul;
+    callback start-nuzlocke();
+    property <bool> can-start: !root.demarre && root.team.length > 0 && !root.suivi-seul;
+    clip: true;
+    VerticalLayout {
+        padding: 4px;
+        spacing: 4px;
+        for member[i] in root.team: NuzlockeSpriteChip {
+            member: member;
+            show-text: root.column;
+            height: root.column ? 56px : 40px;
+        }
+        if root.can-start: start-button := Rectangle {
+            // Pointer only: the strip is declared above the game's TouchArea, so the
+            // click never reaches the game, and no key or gamepad button can press it.
+            property <bool> armed: false;
+            height: 26px;
+            border-radius: 6px;
+            border-width: 1px;
+            border-color: self.armed ? Theme.danger : Theme.accent;
+            background: touch.pressed ? Theme.pressed : self.armed ? Theme.danger.with-alpha(0.25) : Theme.accent-soft;
+            touch := TouchArea {
+                clicked => {
+                    if start-button.armed {
+                        start-button.armed = false;
+                        root.start-nuzlocke();
+                    } else {
+                        start-button.armed = true;
+                    }
+                    confirm.restart();
+                }
+            }
+            // A few seconds to click again; then the button returns to its initial state.
+            confirm := Timer {
+                interval: 4s;
+                triggered => { start-button.armed = false; }
+            }
+            if root.column: Text {
+                width: parent.width;
+                height: parent.height;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                text: start-button.armed ? @tr("Click again to confirm") : @tr("Start the Nuzlocke");
+                color: start-button.armed ? Theme.danger : Theme.text-strong;
+                font-size: 11px;
+                font-weight: 600;
+                overflow: elide;
+            }
+            if !root.column: VerticalLayout {
+                alignment: center;
+                Image {
+                    source: @image-url("icons/play.svg");
+                    width: 16px;
+                    height: 16px;
+                    colorize: start-button.armed ? Theme.danger : Theme.text-strong;
+                }
+            }
         }
     }
 }
@@ -957,12 +1094,14 @@ export component GameWindow inherits Window {
     in property <[NuzlockeMember]> nuzlocke-team;
     in property <string> nuzlocke-status;
     in property <string> nuzlocke-cap;
-    in property <bool> nuzlocke-gba;
+    in property <bool> nuzlocke-single;
     in property <int> nuzlocke-status-kind;
     in property <bool> nuzlocke-unverified;
     in property <NuzlockeEncounterRow> nuzlocke-encounter;
     in property <int> nuzlocke-encounter-revision;
     in property <bool> nuzlocke-demarre: true;
+    /// ROM hack : le panneau n'est qu'un suivi d'équipe (pas de mode Nuzlocke).
+    in property <bool> nuzlocke-suivi-seul: false;
     in property <string> nuzlocke-notice;
     callback start-nuzlocke();
     in property <float> aspect: 4 / 3;
@@ -1113,6 +1252,7 @@ export component GameWindow inherits Window {
             unverified: root.nuzlocke-unverified;
             encounter: root.nuzlocke-encounter;
             demarre: root.nuzlocke-demarre;
+            suivi-seul: root.nuzlocke-suivi-seul;
             start-nuzlocke => { root.start-nuzlocke(); }
         }
 
@@ -1132,18 +1272,20 @@ export component GameWindow inherits Window {
             unverified: root.nuzlocke-unverified;
             encounter: root.nuzlocke-encounter;
             demarre: root.nuzlocke-demarre;
+            suivi-seul: root.nuzlocke-suivi-seul;
             start-nuzlocke => { root.start-nuzlocke(); }
         }
 
-        if root.nuzlocke-gba && !root.menu-open && root.nuzlocke-cap != ""
-            && root.nuzlocke-team.length > 0: NuzlockePanel {
-            x: parent.width - self.width - 6px;
-            y: max(6px, frame.y);
-            width: min(250px, parent.width * 0.42);
-            height: min(290px, max(0px, parent.height - self.y - 6px));
+        // Single-screen consoles (GB, GBC, GBA) have no free corner in the game image.
+        // When the letterbox leaves a side band of at least 150 px, the team gets a
+        // column there: the black band is the background, and the game is untouched.
+        if root.nuzlocke-single && !root.menu-open && root.nuzlocke-team.length > 0
+            && root.geometry.free-right >= 150: NuzlockePanel {
+            x: root.geometry.side-panel.x * 1px;
+            y: 0px;
+            width: root.geometry.side-panel.width * 1px;
+            height: parent.height;
             clip: true;
-            border-radius: 6px;
-            background: Theme.scrim-strong;
             team: root.nuzlocke-team;
             status: root.nuzlocke-status;
             cap: root.nuzlocke-cap;
@@ -1151,6 +1293,23 @@ export component GameWindow inherits Window {
             unverified: root.nuzlocke-unverified;
             encounter: root.nuzlocke-encounter;
             demarre: root.nuzlocke-demarre;
+            suivi-seul: root.nuzlocke-suivi-seul;
+            start-nuzlocke => { root.start-nuzlocke(); }
+        }
+
+        // Otherwise the game fills the window: a slim, low-opacity strip of sprite
+        // chips in the top-right corner of the image, where Pokémon games keep clear
+        // of their HUD. The chips take no pointer, so they never get in the game's way.
+        if root.nuzlocke-single && !root.menu-open && root.nuzlocke-team.length > 0
+            && root.geometry.free-right < 150: NuzlockeSingleTeam {
+            column: false;
+            x: frame.x + frame.width - self.width - 4px;
+            y: frame.y + 4px;
+            width: 42px;
+            height: min(frame.height - 8px, 8px + root.nuzlocke-team.length * 44px + (root.nuzlocke-demarre || root.nuzlocke-suivi-seul ? 0px : 30px));
+            team: root.nuzlocke-team;
+            demarre: root.nuzlocke-demarre;
+            suivi-seul: root.nuzlocke-suivi-seul;
             start-nuzlocke => { root.start-nuzlocke(); }
         }
 

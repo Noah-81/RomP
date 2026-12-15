@@ -6,9 +6,11 @@ use crate::details;
 use crate::download::DownloadError;
 use crate::fetch::download_files;
 use crate::paths;
+use crate::pico8;
 use crate::play::{self, CoreIdentity, GameOptions};
 use crate::restore::{game_window_key, Placement};
 use crate::romm::client::Error;
+use crate::romm::types::ServerFile;
 use crate::rpcs3;
 use crate::store::GameDetail;
 use crate::xemu::{self, Xemu};
@@ -31,6 +33,7 @@ pub(super) struct GameState {
     pub(super) shots: Rc<VecModel<Shot>>,
     similar: Rc<VecModel<GameCard>>,
     versions: Vec<i64>,
+    pub(super) playthroughs: Option<super::playthroughs::Choices>,
 }
 
 fn load_image(path: &Path) -> Option<Image> {
@@ -215,6 +218,7 @@ impl Controller {
             shots: shots.clone(),
             similar: similar.clone(),
             versions: Vec::new(),
+            playthroughs: None,
         });
         self.refresh_game_page(true);
         if let Some(ui) = self.ui() {
@@ -461,6 +465,8 @@ impl Controller {
                 }
             }
         }
+        let downloaded = downloaded_path(&detail).is_some();
+        let on_server = detail.server_file == ServerFile::Present;
         let playable = playable(&detail.platform_slug);
         let busy = matches!(
             self.downloading.borrow().as_ref(),
@@ -493,13 +499,13 @@ impl Controller {
             });
         }
         ui.set_game_facts(ModelRc::new(VecModel::from(facts)));
-        ui.set_game_downloaded(downloaded_path(&detail).is_some());
+        ui.set_game_downloaded(downloaded);
         ui.set_game_in_library(in_library);
         ui.set_game_busy(busy);
         if busy {
             ui.set_game_progress(self.download_fraction.get());
         }
-        ui.set_game_playable(playable);
+        ui.set_game_playable(playable && (on_server || downloaded));
         ui.set_game_installs_systems(
             crate::console_settings::chosen_core(&self.console_choices(), &detail.platform_slug)
                 .is_some_and(|core| crate::cores::installs_systems(core.id)),
@@ -508,9 +514,17 @@ impl Controller {
         self.refresh_status_controls(detail.id);
         self.refresh_version_controls(detail.id);
         self.refresh_file_controls(detail.id);
+        self.refresh_patches(detail.id);
         ui.set_game_can_download(!self.offline.get() && self.downloading_id().is_none());
         if !playable {
-            ui.set_game_status(tr!("Rompagnons can't play {} games yet.", detail.platform).into());
+            ui.set_game_status(tr!("RomP can't play {} games yet.", detail.platform).into());
+        } else if !on_server && !downloaded {
+            ui.set_game_status(match detail.server_file {
+                ServerFile::Physical => {
+                    tr!("This is a physical copy: your server has no file to download.").into()
+                }
+                _ => tr!("This game's file is missing on your server.").into(),
+            });
         } else if self.downloading_id().is_some_and(|d| d != detail.id) {
             ui.set_game_status(tr!("Another download is in progress.").into());
         } else if self.offline.get() && downloaded_path(&detail).is_none() {
@@ -580,6 +594,9 @@ impl Controller {
 
     pub(super) fn download_game(&self) {
         if let Some(detail) = self.current_game() {
+            if detail.server_file != ServerFile::Present {
+                return;
+            }
             self.start_download(detail, Origin::Page, None);
         }
     }
@@ -828,6 +845,11 @@ impl Controller {
         if detail.platform_slug == rpcs3::PLATFORM {
             return self.play_with_rpcs3(detail, rom);
         }
+        if detail.platform_slug == pico8::PLATFORM && pico8::loads(&rom) {
+            if let Some(exe) = self.pico8_to_play_in() {
+                return self.play_with_pico8(detail, &rom, &exe);
+            }
+        }
         let Some(core) =
             crate::console_settings::chosen_core(&self.console_choices(), &detail.platform_slug)
         else {
@@ -849,7 +871,17 @@ impl Controller {
         let http = self.shared.http.clone();
         let client = self.client.borrow().clone();
         let offline = self.offline.get();
-        let achievements = self.ra_account().is_some();
+        let patch = {
+            let store = self.shared.store.lock().unwrap();
+            (self.channels.get() != Some(false) && store.chosen_file(detail.id).is_none())
+                .then(|| super::patches::selected(&store, detail.id))
+                .flatten()
+        };
+        let patch_dir = super::patches::cache_dir(&self.server(), detail.id);
+        let achievements = patch.is_none() && self.ra_account().is_some();
+        if patch.is_some() {
+            self.ra_hash.borrow_mut().take();
+        }
         let id = detail.id;
         let known = self.channels.get();
         let sync = self
@@ -858,6 +890,23 @@ impl Controller {
             .filter(|_| !offline);
         let store = self.shared.store.clone();
         self.shared.rt.spawn(async move {
+            let rom = if let Some(patch) = patch {
+                match patch
+                    .prepare(&patch_dir, client.as_ref().filter(|_| !offline))
+                    .await
+                {
+                    Ok(path) => path,
+                    Err(message) => {
+                        on_ui(move |c| {
+                            c.preparing.set(false);
+                            c.game_status(id, message);
+                        });
+                        return;
+                    }
+                }
+            } else {
+                rom
+            };
             let base = crate::cores::download_base(core);
             let current = match cores.installed(core) {
                 Some(path) if offline || !cores.update_available(&http, base, core).await => {
@@ -1062,6 +1111,50 @@ impl Controller {
         }
     }
 
+    /// Where the player's PICO-8 is: where they said, or else where it is usually installed.
+    pub(super) fn pico8_program(&self) -> Option<PathBuf> {
+        let set = self.shared.store.lock().unwrap().pico8_program();
+        set.or_else(pico8::guess)
+    }
+
+    /// The player's PICO-8, when they chose to play in it and it can be started.
+    fn pico8_to_play_in(&self) -> Option<PathBuf> {
+        if !self.shared.store.lock().unwrap().plays_in_pico8() {
+            return None;
+        }
+        pico8::executable(&self.pico8_program()?)
+    }
+
+    fn play_with_pico8(&self, detail: GameDetail, cart: &Path, exe: &Path) {
+        let prefs = self.prefs.get();
+        let home = paths::data_dir().join("pico8");
+        let config = pico8::LaunchConfig {
+            home: &home,
+            cart,
+            fullscreen: prefs.fullscreen,
+            volume: prefs.volume,
+        };
+        let id = detail.id;
+        let on_exit = move |code: Option<i32>, log: Vec<String>| {
+            let _ = slint::invoke_from_event_loop(move || {
+                with_controller(|c| c.pico8_closed(id, code, log));
+            });
+        };
+        match pico8::launch(exe, &config, on_exit) {
+            Ok(running) => {
+                *self.running.borrow_mut() = Some(play::RunningGame::External(running));
+                self.game_status(detail.id, String::new());
+                self.record_play(detail.id);
+                *self.playing.borrow_mut() = Some(detail);
+                self.show_update();
+            }
+            Err(e) => self.game_status(
+                detail.id,
+                tr!("Could not start {name}: {e}", name = pico8::NAME, e),
+            ),
+        }
+    }
+
     fn play_with_rpcs3(&self, detail: GameDetail, rom: PathBuf) {
         self.preparing.set(true);
         self.show_update();
@@ -1191,6 +1284,18 @@ impl Controller {
         }
     }
 
+    fn pico8_closed(&self, id: i64, code: Option<i32>, log: Vec<String>) {
+        // macOS kills a downloaded program it has not been told to trust before it says a word.
+        if cfg!(target_os = "macos") && code.is_none() && log.is_empty() {
+            self.game_closed(None, None, false);
+            return self.game_status(
+                id,
+                tr!("macOS stopped PICO-8 from starting. Open PICO-8 once yourself, then try again."),
+            );
+        }
+        self.external_closed(id, pico8::NAME, code, log);
+    }
+
     fn external_closed(&self, id: i64, name: &str, code: Option<i32>, log: Vec<String>) {
         self.game_closed(None, None, false);
         if code != Some(0) {
@@ -1267,8 +1372,9 @@ impl Controller {
         let Some(detail) = self.current_game() else {
             return;
         };
-        if self.running.borrow().is_some() || self.preparing.get() {
-            return self.game_status(detail.id, tr!("Close the running game first."));
+        if !self.can_switch_saves(detail.id) {
+            self.refresh_file_controls(detail.id);
+            return;
         }
         let Some(file) = self
             .shared
@@ -1431,6 +1537,7 @@ impl Controller {
             .get(&crate::looks::store_key(platform));
         saved
             .and_then(|json| serde_json::from_str(&json).ok())
+            .map(|choice| crate::looks::offered(choice, platform))
             .unwrap_or_else(|| crate::looks::default_choice(platform))
     }
 
@@ -1517,6 +1624,16 @@ impl Controller {
             .unwrap()
             .get("server")
             .unwrap_or_default();
+        let disc_cache = prefs
+            .keep_unpacked_discs
+            .then(|| paths::unpacked_dir().join(detail.id.to_string()))
+            .filter(|dir| match std::fs::create_dir_all(dir) {
+                Ok(()) => true,
+                Err(e) => {
+                    tracing::warn!("making {}: {e}", dir.display());
+                    false
+                }
+            });
         let options = GameOptions {
             core: core_path,
             rom,
@@ -1526,6 +1643,7 @@ impl Controller {
             jit: core.jit,
             vulkan,
             install_system,
+            disc_cache,
             graphics_failed: (vulkan && crate::cores::has_graphics_choice(core.id)).then(|| {
                 Box::new(move |failure| {
                     let _ = slint::invoke_from_event_loop(move || {
@@ -1659,7 +1777,8 @@ impl Controller {
         match play::launch(options, on_closed, open_controllers) {
             Ok(running) => {
                 if matches!(core.id, "melondsds" | "azahar")
-                    || (core.id == "mgba" && detail.platform_slug == "gba")
+                    || (core.id == "mgba"
+                        && matches!(detail.platform_slug.as_str(), "gb" | "gbc" | "gba"))
                 {
                     self.watch_nuzlocke(detail.id, &running, core.id == "mgba");
                 }
@@ -1788,6 +1907,7 @@ impl Controller {
             .then(|| self.graphics_notice.take())
             .flatten();
         self.end_session();
+        self.drop_unpacked_discs();
         self.pump_installs();
         self.save_players();
         let playing = self.playing.borrow_mut().take();
@@ -1827,6 +1947,8 @@ impl Controller {
         if let Some(dir) = download_dir(&detail) {
             let _ = std::fs::remove_dir_all(dir);
         }
+        let _ = std::fs::remove_dir_all(super::patches::cache_dir(&self.server(), detail.id));
+        let _ = std::fs::remove_dir_all(paths::unpacked_dir().join(detail.id.to_string()));
         crate::azahar_saves::remove_installed_for_game(&paths::game_save_dir(
             &paths::data_dir(),
             &self.server(),

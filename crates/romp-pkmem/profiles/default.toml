@@ -1,0 +1,314 @@
+# Profils de memoire pkmem embarques dans le binaire (voir catalog.rs).
+# Source : romp-runner/src/nuzlocke_gba.rs (layouts pret, Ironmon-Tracker, pokebot-gen3),
+# valides par le runner. Seuls les profils verifies sont ici.
+# team     : equipe (6 x pk3 de 100 octets), `count` = nombre de Pokemon.
+# battle   : `active` = octet de l'etat de combat (bit 1, masque 0x02, plus 0x03 de
+#            nombre de combattants), `opponents` = tableau battle_mons (0x58 par
+#            combattant, `count` = nombre de combattants), `map` = groupe puis numero
+#            de carte (2 octets) dans SaveBlock1 + 4.
+
+# Emerald US
+[[profile]]
+[profile.game]
+generation = "gen3"
+console = "gba"
+code = "BPEE"
+[profile.team]
+count = { kind = "fixed", address = 0x020244E9 }
+members = { kind = "fixed", address = 0x020244EC }
+stride = 100
+[profile.battle]
+active = { kind = "fixed", address = 0x030026F9 }
+map = { kind = "pointer", address = 0x03005D8C, offset = 4 }
+[profile.battle.opponents]
+count = { kind = "fixed", address = 0x0202406C }
+members = { kind = "fixed", address = 0x02024084 }
+stride = 88
+
+# Emerald FR
+[[profile]]
+[profile.game]
+generation = "gen3"
+console = "gba"
+code = "BPEF"
+[profile.team]
+count = { kind = "fixed", address = 0x020244E9 }
+members = { kind = "fixed", address = 0x020244EC }
+stride = 100
+[profile.battle]
+active = { kind = "fixed", address = 0x030026F9 }
+map = { kind = "pointer", address = 0x03005D8C, offset = 4 }
+[profile.battle.opponents]
+count = { kind = "fixed", address = 0x0202406C }
+members = { kind = "fixed", address = 0x02024084 }
+stride = 88
+
+# FireRed US
+[[profile]]
+[profile.game]
+generation = "gen3"
+console = "gba"
+code = "BPRE"
+[profile.team]
+count = { kind = "fixed", address = 0x02024029 }
+members = { kind = "fixed", address = 0x02024284 }
+stride = 100
+[profile.battle]
+active = { kind = "fixed", address = 0x03003529 }
+map = { kind = "pointer", address = 0x03005008, offset = 4 }
+[profile.battle.opponents]
+count = { kind = "fixed", address = 0x02023BCC }
+members = { kind = "fixed", address = 0x02023BE4 }
+stride = 88
+
+# LeafGreen US
+[[profile]]
+[profile.game]
+generation = "gen3"
+console = "gba"
+code = "BPGE"
+[profile.team]
+count = { kind = "fixed", address = 0x02024029 }
+members = { kind = "fixed", address = 0x02024284 }
+stride = 100
+[profile.battle]
+active = { kind = "fixed", address = 0x03003529 }
+map = { kind = "pointer", address = 0x03005008, offset = 4 }
+[profile.battle.opponents]
+count = { kind = "fixed", address = 0x02023BCC }
+members = { kind = "fixed", address = 0x02023BE4 }
+stride = 88
+
+# FireRed FR
+[[profile]]
+[profile.game]
+generation = "gen3"
+console = "gba"
+code = "BPRF"
+[profile.team]
+count = { kind = "fixed", address = 0x02024029 }
+members = { kind = "fixed", address = 0x02024284 }
+stride = 100
+[profile.battle]
+active = { kind = "fixed", address = 0x03003479 }
+map = { kind = "pointer", address = 0x03004F58, offset = 4 }
+[profile.battle.opponents]
+count = { kind = "fixed", address = 0x02023BCC }
+members = { kind = "fixed", address = 0x02023BE4 }
+stride = 88
+
+# LeafGreen FR
+[[profile]]
+[profile.game]
+generation = "gen3"
+console = "gba"
+code = "BPGF"
+[profile.team]
+count = { kind = "fixed", address = 0x02024029 }
+members = { kind = "fixed", address = 0x02024284 }
+stride = 100
+[profile.battle]
+active = { kind = "fixed", address = 0x03003479 }
+map = { kind = "pointer", address = 0x03004F58, offset = 4 }
+[profile.battle.opponents]
+count = { kind = "fixed", address = 0x02023BCC }
+members = { kind = "fixed", address = 0x02023BE4 }
+stride = 88
+
+# Ruby US
+[[profile]]
+[profile.game]
+generation = "gen3"
+console = "gba"
+code = "AXVE"
+[profile.team]
+count = { kind = "fixed", address = 0x03004350 }
+members = { kind = "fixed", address = 0x03004360 }
+stride = 100
+[profile.battle]
+active = { kind = "fixed", address = 0x03001BAD }
+map = { kind = "fixed", address = 0x02025738 }
+[profile.battle.opponents]
+count = { kind = "fixed", address = 0x02024A68 }
+members = { kind = "fixed", address = 0x02024A80 }
+stride = 88
+
+# Sapphire US
+[[profile]]
+[profile.game]
+generation = "gen3"
+console = "gba"
+code = "AXPE"
+[profile.team]
+count = { kind = "fixed", address = 0x03004350 }
+members = { kind = "fixed", address = 0x03004360 }
+stride = 100
+[profile.battle]
+active = { kind = "fixed", address = 0x03001BAD }
+map = { kind = "fixed", address = 0x02025738 }
+[profile.battle.opponents]
+count = { kind = "fixed", address = 0x02024A68 }
+members = { kind = "fixed", address = 0x02024A80 }
+stride = 88
+
+# Ruby FR
+[[profile]]
+[profile.game]
+generation = "gen3"
+console = "gba"
+code = "AXVF"
+[profile.team]
+count = { kind = "fixed", address = 0x03004360 }
+members = { kind = "fixed", address = 0x03004370 }
+stride = 100
+[profile.battle]
+active = { kind = "fixed", address = 0x03001BAD }
+map = { kind = "fixed", address = 0x02025738 }
+[profile.battle.opponents]
+count = { kind = "fixed", address = 0x02024A68 }
+members = { kind = "fixed", address = 0x02024A80 }
+stride = 88
+
+# Sapphire FR
+[[profile]]
+[profile.game]
+generation = "gen3"
+console = "gba"
+code = "AXPF"
+[profile.team]
+count = { kind = "fixed", address = 0x03004360 }
+members = { kind = "fixed", address = 0x03004370 }
+stride = 100
+[profile.battle]
+active = { kind = "fixed", address = 0x03001BAD }
+map = { kind = "fixed", address = 0x02025738 }
+[profile.battle.opponents]
+count = { kind = "fixed", address = 0x02024A68 }
+members = { kind = "fixed", address = 0x02024A80 }
+stride = 88
+
+# ---------------------------------------------------------------- Gen 1 (GB)
+# Adresses WRAM d'après pret/pokered (pokered.sym), .sav = SRAM 32 KiB en
+# direct : l'offset de `save` désigne le compteur de la liste (voir save.rs).
+# Pas de code cartouche en Gen 1 (R/B/J indiscernables) : l'identifiant est le
+# titre du header. party_struct = 44 octets, box_struct = 33 (décodeur
+# gen1.rs). Versions US ; les ROM FR ont des décalages différents.
+
+# Pokemon Rouge (US: Red)
+[[profile]]
+[profile.game]
+generation = "gen1"
+console = "gb"
+code = "POKEMON RED"
+[profile.team]
+count = { kind = "fixed", address = 0xD163 }
+members = { kind = "fixed", address = 0xD16B }
+stride = 44
+[profile.battle]
+active = { kind = "fixed", address = 0xD057 }
+map = { kind = "fixed", address = 0xD35E }
+[profile.battle.opponents]
+members = { kind = "fixed", address = 0xCFE5 }
+stride = 44
+[profile.save]
+party_count = 0x2F2C
+
+# Pokemon Bleu (US: Blue)
+[[profile]]
+[profile.game]
+generation = "gen1"
+console = "gb"
+code = "POKEMON BLUE"
+[profile.team]
+count = { kind = "fixed", address = 0xD163 }
+members = { kind = "fixed", address = 0xD16B }
+stride = 44
+[profile.battle]
+active = { kind = "fixed", address = 0xD057 }
+map = { kind = "fixed", address = 0xD35E }
+[profile.battle.opponents]
+members = { kind = "fixed", address = 0xCFE5 }
+stride = 44
+[profile.save]
+party_count = 0x2F2C
+
+# Pokemon Jaune (US: Yellow)
+[[profile]]
+[profile.game]
+generation = "gen1"
+console = "gb"
+code = "POKEMON YELLOW"
+[profile.team]
+count = { kind = "fixed", address = 0xD163 }
+members = { kind = "fixed", address = 0xD16B }
+stride = 44
+[profile.battle]
+active = { kind = "fixed", address = 0xD057 }
+map = { kind = "fixed", address = 0xD35E }
+[profile.battle.opponents]
+members = { kind = "fixed", address = 0xCFE5 }
+stride = 44
+[profile.save]
+party_count = 0x2F2C
+
+# ---------------------------------------------------------------- Gen 2 (GBC)
+# Adresses WRAM (WRAMX banque 1) d'après pret/pokegold (pokegold.sym), .sav
+# 32 KiB : `save.party_count` = compteur de la liste (0x288A Or/Argent,
+# 0x2865 Crystal). party_struct = 48 octets, box_struct = 32 (décodeur
+# gen2.rs). Versions US ; FR/JP ont des décalages différents.
+# Le code cartouche (0x13F) identifie Or/Argent ; Crystal utilise "CRYSTAL"
+# (titre du header PM_CRYSTAL) pour choisir les bons offsets dans save.rs.
+
+# Pokemon Or (US: Gold, code cartouche AAUE)
+[[profile]]
+[profile.game]
+generation = "gen2"
+console = "gbc"
+code = "AAUE"
+[profile.team]
+count = { kind = "fixed", address = 0xDA22 }
+members = { kind = "fixed", address = 0xDA2A }
+stride = 48
+[profile.battle]
+map = { kind = "fixed", address = 0xDA00 }
+[profile.battle.opponents]
+members = { kind = "fixed", address = 0xD0EF }
+stride = 48
+[profile.save]
+party_count = 0x288A
+
+# Pokemon Argent (US: Silver, code cartouche AAXE)
+[[profile]]
+[profile.game]
+generation = "gen2"
+console = "gbc"
+code = "AAXE"
+[profile.team]
+count = { kind = "fixed", address = 0xDA22 }
+members = { kind = "fixed", address = 0xDA2A }
+stride = 48
+[profile.battle]
+map = { kind = "fixed", address = 0xDA00 }
+[profile.battle.opponents]
+members = { kind = "fixed", address = 0xD0EF }
+stride = 48
+[profile.save]
+party_count = 0x288A
+
+# Pokemon Cristal (US: Crystal)
+[[profile]]
+[profile.game]
+generation = "gen2"
+console = "gbc"
+code = "CRYSTAL"
+[profile.team]
+count = { kind = "fixed", address = 0xDA22 }
+members = { kind = "fixed", address = 0xDA2A }
+stride = 48
+[profile.battle]
+map = { kind = "fixed", address = 0xDA00 }
+[profile.battle.opponents]
+members = { kind = "fixed", address = 0xD0EF }
+stride = 48
+[profile.save]
+party_count = 0x2865

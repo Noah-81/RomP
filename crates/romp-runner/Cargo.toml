@@ -16,6 +16,7 @@ path = "src/main.rs"
 [dependencies]
 romp-cheevos = { workspace = true }
 romp-libretro = { workspace = true }
+romp-pkmem = { workspace = true }
 romp-proto = { workspace = true }
 anyhow = "1"
 ash = "0.38"

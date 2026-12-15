@@ -1,3 +1,5 @@
+#[path = "nuzlocke_gb.rs"]
+mod gb;
 #[path = "nuzlocke_gba.rs"]
 mod gba;
 
@@ -90,6 +92,7 @@ enum Source {
     Detect(Detect),
     ThreeDs(ThreeDs),
     Gba(gba::Gba),
+    Gb(gb::Gb),
 }
 
 struct Detect {
@@ -154,6 +157,48 @@ impl Watch {
 
     pub fn is_gba(&self) -> bool {
         matches!(self.source, Source::Gba(_))
+    }
+
+    /// Un watch Game Boy / Game Boy Color : le jeu est identifié depuis l'en-tête
+    /// de la ROM et lu dans la WRAM via un profil `romp-pkmem`. Aucun profil
+    /// trouvé : None, pas d'erreur.
+    pub fn new_gb(rom: &LoadedRom) -> Option<Self> {
+        let (code, gb) = gb::Gb::new(rom)?;
+        Some(Self::with_source(code, Source::Gb(gb)))
+    }
+
+    pub fn is_gb(&self) -> bool {
+        matches!(self.source, Source::Gb(_))
+    }
+
+    /// Même forme que `update_gba` : les octets bruts de l'équipe et de l'adversaire
+    /// ne sont émis que quand le décodage du profil a réussi, et la rencontre repasse
+    /// par `confirm_encounter` (deux lectures stables, dédoublonnage par clé).
+    pub fn update_gb(
+        &mut self,
+        bank0: &[u8],
+        bank1: &[u8],
+        team_due: bool,
+        encounter_due: bool,
+    ) -> [Option<RunnerMsg>; 2] {
+        let sample = match &self.source {
+            Source::Gb(gb) => gb.read(bank0, bank1),
+            _ => return [None, None],
+        };
+        let team = if team_due {
+            sample
+                .team
+                .as_deref()
+                .and_then(|bytes| self.update_team(bytes))
+        } else {
+            None
+        };
+        let encounter = if encounter_due {
+            self.confirm_encounter(sample.wild, sample.team.as_deref().unwrap_or_default())
+        } else {
+            None
+        };
+        [team, encounter]
     }
 
     pub fn update_gba(
@@ -242,6 +287,7 @@ impl Watch {
             Source::ThreeDs(_) => true,
             Source::Detect(_) => false,
             Source::Gba(gba) => gba.has_battle(),
+            Source::Gb(gb) => gb.has_battle(),
         };
         if !worth {
             return false;
@@ -277,7 +323,9 @@ impl Watch {
             }
             // A detected team gets no battle or encounter tracking.
             Source::Detect(detect) => (detect.update(ram, team_due).unwrap_or(&[]), None, false),
-            Source::ThreeDs(_) | Source::Gba(_) => unreachable!("handled separately"),
+            Source::ThreeDs(_) | Source::Gba(_) | Source::Gb(_) => {
+                unreachable!("handled separately")
+            }
         };
         if let Some(bytes) = overlay.as_deref() {
             team_bytes = bytes;
@@ -320,6 +368,7 @@ impl Watch {
             return None;
         }
         self.previous = team.to_vec();
+        tracing::info!(code = %self.code, octets = team.len(), "équipe Nuzlocke changée");
         Some(RunnerMsg::NuzlockeTeam(
             (!team.is_empty()).then(|| self.team_packet(team)),
         ))
@@ -444,9 +493,20 @@ impl Watch {
     }
 
     fn team_packet(&self, bytes: &[u8]) -> NuzlockeTeam {
+        // hack uniquement pour une équipe GBA lue en clair (CFRU : Kanto Reforged,
+        // Unbound) ; un hash SHA-1 inconnu avec fiches chiffrées (ROM randomisée)
+        // reste un jeu reconnu. GB/GBC, DS et 3DS restent des jeux reconnus.
+        // idem pour `especes` : seules les ROM hacks GBA sans layout reconnu en
+        // bénéficient des espèces lues dans la ROM.
+        let (hack, especes) = match &self.source {
+            Source::Gba(gba) => (gba.is_hack(), gba.especes_rom(bytes)),
+            _ => (false, Vec::new()),
+        };
         NuzlockeTeam {
             code: self.code.clone(),
             bytes: bytes.to_vec(),
+            hack,
+            especes,
         }
     }
 }
@@ -1102,6 +1162,34 @@ mod tests {
     use romp_proto::msg::NuzlockeBattle3ds;
 
     type BattleFixture = (u16, u16, u16, u8, u8);
+
+    #[test]
+    fn a_known_ds_layout_is_not_a_hack() {
+        let layout = NuzlockeLayout {
+            gen: 4,
+            pointer: Some(2984),
+            offset: Some(32),
+            team: 180,
+            battle_status: None,
+            battle_team: None,
+            opponent: None,
+            opponent_trainer: None,
+            map: None,
+            parent_map: None,
+            battle_table: None,
+        };
+        let mut ram = vec![0; RAM_SIZE];
+        ram[2984..2988].copy_from_slice(&(RAM_BASE + 0x1000).to_le_bytes());
+        ram[0x1020..0x1024].copy_from_slice(&(RAM_BASE + 0x2000).to_le_bytes());
+        let start = 0x2000 + 180;
+        ram[start - 4] = 1;
+        ram[start] = 42;
+        let mut watch = Watch::with_layout("CPUF".into(), layout);
+        assert!(
+            matches!(watch.update(&mut TestRam(&ram), true, false), [Some(RunnerMsg::NuzlockeTeam(Some(team))), None]
+                         if !team.hack)
+        );
+    }
 
     #[test]
     fn reads_platinum_team_and_posts_only_changes() {

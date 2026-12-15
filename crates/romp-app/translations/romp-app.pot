@@ -118,7 +118,6 @@ msgid "Try again"
 msgstr ""
 
 #: crates/romp-app/ui/app.slint
-#: crates/romp-app/ui/app.slint
 msgid "Downloaded"
 msgstr ""
 
@@ -248,15 +247,43 @@ msgid "Clear search"
 msgstr ""
 
 #: crates/romp-app/ui/app.slint
-msgid "Name"
+msgid "Show games for any number of players"
 msgstr ""
 
 #: crates/romp-app/ui/app.slint
-msgid "Date added"
+msgid "Show games for at least 2 players"
 msgstr ""
 
 #: crates/romp-app/ui/app.slint
-msgid "Last played"
+msgid "Show games for at least 4 players"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+msgid "Sort by name (A–Z)"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+msgid "Sort by date added (newest first)"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+msgid "Sort by last played (most recent first)"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+msgid "Recently played games are always sorted by last played"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+msgid "Only downloaded games are available offline"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+msgid "Show all games"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+msgid "Show only downloaded games"
 msgstr ""
 
 #: crates/romp-app/ui/app.slint
@@ -407,7 +434,31 @@ msgid "Delete"
 msgstr ""
 
 #: crates/romp-app/ui/app.slint
+msgid "Translation patches and hacks"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+msgid "Playthrough"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+msgid "New playthrough name"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+msgid "Create"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
 msgid "History"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+msgid "Steam achievements"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+msgid "Reveal hidden achievement"
 msgstr ""
 
 #: crates/romp-app/ui/app.slint crates/romp-app/ui/game.slint
@@ -476,6 +527,16 @@ msgid "Press F11 in a game to switch at any time."
 msgstr ""
 
 #: crates/romp-app/ui/app.slint
+msgid "Keep unpacked discs"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+msgid ""
+"Disc games kept in a zip or .7z start faster after the first time. An "
+"unpacked disc takes as much room as the disc itself."
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
 msgid "Game volume"
 msgstr ""
 
@@ -525,6 +586,28 @@ msgstr ""
 
 #: crates/romp-app/ui/app.slint
 msgid "Dark"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+msgid "Console order"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+msgid ""
+"The order of consoles in the sidebar. Release years come from RomM 5.5 or "
+"newer; a console with no year comes last."
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+msgid "By name"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+msgid "Oldest first"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+msgid "Newest first"
 msgstr ""
 
 #: crates/romp-app/ui/app.slint
@@ -750,6 +833,43 @@ msgid "None of the emulators on this computer has settings yet."
 msgstr ""
 
 #: crates/romp-app/ui/app.slint
+msgid "PICO-8"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+msgid "Emulator"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+msgid ""
+"PICO-8 opens in a window of its own. Leave it with Ctrl+Q, or Alt+F4 on "
+"Windows."
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+msgid "To play in PICO-8 itself, say where your copy is below."
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+msgid ""
+"Where your own copy of PICO-8 is, if you have bought one. RomP looks in the "
+"usual place for it. In PICO-8, RomP's looks, menu and save sync don't reach "
+"the game, and what it saves is kept apart from FAKE-08's."
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+msgid "Not found"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+msgid "Where PICO-8 is"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+msgid "Choose program…"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
 msgid ""
 "How each console's games are drawn. In a game, Look in the game menu changes "
 "it live, so you can see the difference."
@@ -780,7 +900,24 @@ msgid "For controllers that say they're another kind."
 msgstr ""
 
 #: crates/romp-app/ui/app.slint
+msgid "{} bound to {}"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+#: crates/romp-app/ui/app.slint
 msgid "Press…"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+msgid "Choose a button on the controller"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+msgid "Show list"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+msgid "Show controller"
 msgstr ""
 
 #: crates/romp-app/ui/app.slint

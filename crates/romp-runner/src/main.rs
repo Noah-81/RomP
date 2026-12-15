@@ -1,4 +1,7 @@
 mod nuzlocke;
+// Passerelle romp-pkmem pas encore branché sur la boucle d'émulation.
+#[allow(dead_code)]
+mod pkmem_bridge;
 
 use anyhow::Context;
 use clap::Parser;
@@ -83,6 +86,9 @@ struct Args {
     volume: u8,
     #[arg(long)]
     no_auto_state: bool,
+    /// Where a disc unpacked from an archive is kept for the next launch, instead of being removed.
+    #[arg(long)]
+    disc_cache: Option<PathBuf>,
     #[arg(long = "option", value_parser = parse_option)]
     options: Vec<(String, String)>,
 }
@@ -226,6 +232,9 @@ fn run(args: &Args, frontend: &mut Frontend, link: &Link) -> anyhow::Result<()> 
     std::fs::create_dir_all(&args.save_dir)?;
     std::fs::create_dir_all(&args.states_dir)?;
     std::fs::create_dir_all(&args.system_dir)?;
+    if let Some(dir) = &args.disc_cache {
+        std::fs::create_dir_all(dir)?;
+    }
     sandbox::create_core_cache_dirs(&args.core, &args.system_dir)
         .context("creating the core's cache folder")?;
     let system_dir = sandbox::core_system_dir(&args.core, &args.system_dir);
@@ -267,11 +276,13 @@ fn run(args: &Args, frontend: &mut Frontend, link: &Link) -> anyhow::Result<()> 
     let mut core = unsafe { lr::Core::load(&args.core) }.context("load core")?;
     lr::set_core_option_values(&args.options);
     let sys = core.system_info();
+    frontend.cdi_controller = sys.library_name == "SAME_CDI";
     info!(core = %sys.library_name, version = %sys.library_version, "core loaded");
     let session_tag = std::process::id().to_string();
     let rom = archive::open_rom(
         &args.rom,
         &session_tag,
+        args.disc_cache.as_deref(),
         sys.need_fullpath,
         &sys.valid_extensions,
         archive::opens_zips(&args.core),
@@ -513,7 +524,11 @@ fn run(args: &Args, frontend: &mut Frontend, link: &Link) -> anyhow::Result<()> 
                 AppMsg::WatchNuzlocke(layouts) => {
                     let core_name = args.core.file_stem().and_then(|s| s.to_str());
                     nuzlocke = match core_name {
-                        Some("mgba_libretro") => nuzlocke::Watch::new_gba(&rom),
+                        // mGBA sert le GBA et le GB/GBC : une ROM GBA passe new_gba,
+                        // une ROM GB échoue au contrôle d'en-tête et passe new_gb.
+                        Some("mgba_libretro") => {
+                            nuzlocke::Watch::new_gba(&rom).or_else(|| nuzlocke::Watch::new_gb(&rom))
+                        }
                         Some("melondsds_libretro") => nuzlocke::Watch::new(&rom, layouts),
                         // The 3DS title id and memory come from the core's Rompagnons extension;
                         // a core without those symbols gets no live tracking, not an error.
@@ -522,6 +537,8 @@ fn run(args: &Args, frontend: &mut Frontend, link: &Link) -> anyhow::Result<()> 
                         }
                         _ => None,
                     };
+                    // Sans cette trace, un suivi qui ne démarre pas est invisible dans les journaux
+                    info!(core = ?core_name, actif = nuzlocke.is_some(), "suivi Nuzlocke");
                 }
                 AppMsg::SetOption { key, value } => {
                     let stem = args.core.file_stem().and_then(|s| s.to_str());
@@ -674,6 +691,23 @@ fn run(args: &Args, frontend: &mut Frontend, link: &Link) -> anyhow::Result<()> 
                             team_due,
                             encounter_due,
                         )
+                    } else if watch.is_gb() {
+                        // En mode GB, mGBA expose la WRAM via sa memory map libretro
+                        // (banque 0 en 0xC000, banque courante en 0xD000) ;
+                        // RETRO_MEMORY_SYSTEM_RAM renvoie NULL.
+                        // SAFETY: the watch only reads these views, between calls into the core.
+                        let (bank0, bank1) = unsafe {
+                            (
+                                romp_cheevos::mapped_region(0xC000),
+                                romp_cheevos::mapped_region(0xD000),
+                            )
+                        };
+                        watch.update_gb(
+                            bank0.unwrap_or_default(),
+                            bank1.unwrap_or_default(),
+                            team_due,
+                            encounter_due,
+                        )
                     } else {
                         let ram =
                             unsafe { core.memory_region(lr::RETRO_MEMORY_SYSTEM_RAM, frontend) };
@@ -762,12 +796,14 @@ fn apply_sandbox(args: &Args, vulkan_library: Option<&std::path::Path>) -> anyho
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("/"));
+    let disc_cache = args.disc_cache.as_ref().map(canon);
     sandbox::apply(&sandbox::SandboxParams {
         rom_path: &canon(&args.rom),
         core_path: &canon(&args.core),
         socket_path: &args.socket,
         system_dir: &canon(&args.system_dir),
         save_dir: &canon(&args.save_dir),
+        disc_cache: disc_cache.as_deref(),
         home_dir: &home,
         vulkan_library,
         needs_jit: args.jit,

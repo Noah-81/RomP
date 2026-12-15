@@ -346,6 +346,12 @@ pub fn release_origin(core: &CoreInfo) -> Option<(&'static str, Option<&'static 
     Some((repo, tag))
 }
 
+/// Every platform slug a core plays.
+#[cfg(test)]
+pub fn all_platforms() -> impl Iterator<Item = &'static str> {
+    CORES.iter().flat_map(|(slugs, _)| slugs.iter().copied())
+}
+
 pub fn core_for_platform(slug: &str) -> Option<&'static CoreInfo> {
     choices_for_platform(slug).next()
 }
@@ -588,6 +594,7 @@ pub fn default_options(core_id: &str, vulkan: bool) -> Vec<(String, String)> {
         "vice_x64sc" | "vice_xvic" | "vice_xplus4" | "vice_x128" => {
             &[("vice_drive_true_emulation", "disabled")]
         }
+        "same_cdi" => &[("same_cdi_mouse_enable", "enabled")],
         "nestopia" => &[("nestopia_zapper_device", "lightgun")],
         "pcsx2" => &[
             ("pcsx2_renderer", "OpenGL"),

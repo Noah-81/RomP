@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.23.1"
+version = "0.24.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/RompEmu/RomP"
@@ -20,6 +20,7 @@ uninlined_format_args = "warn"
 [workspace.dependencies]
 romp-cheevos = { path = "crates/romp-cheevos" }
 romp-libretro = { path = "crates/romp-libretro" }
+romp-pkmem = { path = "crates/romp-pkmem" }
 romp-proto = { path = "crates/romp-proto" }
 
 [profile.dev]

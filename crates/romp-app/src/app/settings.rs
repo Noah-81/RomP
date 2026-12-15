@@ -1,6 +1,7 @@
 use super::{on_ui, save_sync, with_controller, Controller, SCREEN_LIBRARY, SCREEN_SETTINGS};
 use crate::achievements::popups;
 use crate::console_settings::{self, Chosen};
+use crate::controller_photos::{self, Artwork};
 use crate::cores::core_for_platform;
 use crate::details::human_size;
 use crate::diagnostic::{self, Fallback, Nuzlocke, Romm, Snapshot};
@@ -93,6 +94,7 @@ impl Controller {
         ui.set_pref_pause_unfocused(prefs.pause_unfocused);
         ui.set_pref_resume(prefs.resume);
         ui.set_pref_fullscreen(prefs.fullscreen);
+        ui.set_pref_keep_unpacked_discs(prefs.keep_unpacked_discs);
         ui.set_pref_check_updates(prefs.check_updates);
         ui.set_pref_accept_installs(prefs.accept_installs);
         ui.set_pref_volume(f32::from(prefs.volume));
@@ -116,6 +118,7 @@ impl Controller {
         ui.set_pref_language(i32::from(prefs.language));
         ui.set_pref_appearance(i32::from(prefs.appearance));
         ui.set_pref_fast_forward(i32::from(prefs.fast_forward));
+        ui.set_pref_console_order(i32::from(prefs.console_order));
         ui.set_pref_ui_scale(
             UI_SCALES
                 .iter()
@@ -159,6 +162,8 @@ impl Controller {
             accept_installs: ui.get_pref_accept_installs(),
             appearance: u8::try_from(ui.get_pref_appearance()).unwrap_or(0),
             whats_new: self.prefs.get().whats_new,
+            keep_unpacked_discs: ui.get_pref_keep_unpacked_discs(),
+            console_order: u8::try_from(ui.get_pref_console_order()).unwrap_or(0),
         };
         let before = self.prefs.get();
         if prefs == before {
@@ -179,12 +184,18 @@ impl Controller {
         if prefs.check_updates != before.check_updates {
             self.check_for_updates();
         }
+        if before.keep_unpacked_discs && !prefs.keep_unpacked_discs {
+            self.drop_unpacked_discs();
+        }
         if prefs.accept_installs != before.accept_installs {
             self.refresh_installs();
         }
         if prefs.appearance != before.appearance {
             ui.global::<crate::Palette>()
                 .set_color_scheme(prefs.color_scheme());
+        }
+        if prefs.console_order != before.console_order {
+            self.reload_sidebar();
         }
         if prefs.language != before.language {
             crate::i18n::apply(crate::i18n::pick(prefs.language));
@@ -267,6 +278,7 @@ impl Controller {
         }
         if section == SECTION_CONSOLES {
             self.show_consoles();
+            self.show_pico8_program();
         }
         if section == SECTION_LOOKS {
             self.show_looks();
@@ -448,6 +460,7 @@ impl Controller {
         let waiting = self.remap_waiting.get();
         let mappings = self.mappings.borrow();
         if device == SHORTCUTS {
+            ui.set_remap_photo_console(Default::default());
             let mut rows: Vec<RemapRow> = HOTKEYS
                 .iter()
                 .enumerate()
@@ -455,6 +468,7 @@ impl Controller {
                     name: translate(label).into(),
                     binding: mapping::combo_label(&mappings.hotkey_key(*hotkey)).into(),
                     waiting: waiting == Some(i as u32),
+                    ..Default::default()
                 })
                 .collect();
             let combo = mappings.menu_combo();
@@ -469,6 +483,7 @@ impl Controller {
                 }
                 .into(),
                 waiting: menu_waiting,
+                ..Default::default()
             });
             ui.set_remap_rows(ModelRc::new(VecModel::from(rows)));
             ui.set_remap_waiting(waiting.is_some());
@@ -532,6 +547,15 @@ impl Controller {
                 .map_or_else(|| tr!("All consoles"), |(_, name)| name.clone())
                 .into(),
         );
+        let photo = console.as_deref().and_then(controller_photos::for_console);
+        let photo_console = console
+            .as_deref()
+            .filter(|_| photo.is_some())
+            .unwrap_or_default();
+        if ui.get_remap_photo_console() != photo_console {
+            ui.set_remap_photo_image(photo.map(Artwork::image).unwrap_or_default());
+            ui.set_remap_photo_console(photo_console.into());
+        }
         let view = match &console {
             Some(slug) => mappings.for_console(slug),
             None => mappings.clone(),
@@ -539,24 +563,39 @@ impl Controller {
         let rows: Vec<RemapRow> = self
             .remap_buttons()
             .iter()
-            .map(|(button, name)| RemapRow {
-                name: translate(name).into(),
-                binding: if keyboard {
-                    mapping::key_label(&view.key_for(*button))
-                } else {
-                    translate(crate::pad_labels::name(
-                        family,
-                        view.pad_button(model, *button),
-                    ))
+            .map(|(button, name)| {
+                let (photo_x, photo_y) = photo.and_then(|p| p.point(*button)).unwrap_or((-1, -1));
+                RemapRow {
+                    photo_x,
+                    photo_y,
+                    hit_size: photo.map_or(0, |p| p.hit_size(*button)),
+                    shoulder: controller_photos::shoulder_callout(photo_console, *button),
+                    name: translate(name).into(),
+                    binding: if keyboard {
+                        mapping::key_label(&view.key_for(*button))
+                    } else {
+                        translate(crate::pad_labels::name(
+                            family,
+                            view.pad_button(model, *button),
+                        ))
+                    }
+                    .into(),
+                    waiting: waiting == Some(*button),
                 }
-                .into(),
-                waiting: waiting == Some(*button),
             })
             .collect();
+        ui.set_remap_extra_controls(rows.iter().any(|row| row.photo_x < 0));
         ui.set_remap_rows(ModelRc::new(VecModel::from(rows)));
         ui.set_remap_waiting(waiting.is_some());
         let hint = notice.map_or_else(
-            || translate(if keyboard { KEYBOARD_HINT } else { PAD_HINT }),
+            || {
+                let mut hint = translate(if keyboard { KEYBOARD_HINT } else { PAD_HINT });
+                if let Some(note) = console.as_deref().and_then(crate::controllers::layout_note) {
+                    hint.push(' ');
+                    hint.push_str(&translate(note));
+                }
+                hint
+            },
             str::to_string,
         );
         ui.set_remap_hint(hint.into());
@@ -985,6 +1024,59 @@ impl Controller {
         });
     }
 
+    fn show_pico8_program(&self) {
+        let Some(ui) = self.ui() else { return };
+        let (set, plays) = {
+            let store = self.shared.store.lock().unwrap();
+            (store.pico8_program(), store.plays_in_pico8())
+        };
+        let program = self.pico8_program();
+        let usable = program
+            .as_deref()
+            .is_some_and(|p| crate::pico8::executable(p).is_some());
+        let note = match &set {
+            Some(_) if !usable => {
+                tr!("RomP can't find PICO-8 there. Until it can, PICO-8 games play in FAKE-08.")
+            }
+            _ => String::new(),
+        };
+        let shown = program.map(|p| p.to_string_lossy().into_owned());
+        ui.set_settings_pico8_program(shown.unwrap_or_default().into());
+        ui.set_settings_pico8_set(set.is_some());
+        ui.set_settings_pico8_usable(usable);
+        ui.set_settings_pico8_plays(i32::from(plays && usable));
+        ui.set_settings_pico8_note(note.into());
+    }
+
+    pub(super) fn set_plays_in_pico8(&self, plays: bool) {
+        self.shared.store.lock().unwrap().set_plays_in_pico8(plays);
+        self.show_pico8_program();
+    }
+
+    /// Asks where the player's copy of PICO-8 is, with the system's own file dialog.
+    pub(super) fn choose_pico8_program(&self) {
+        if self.choosing_pico8.replace(true) {
+            return;
+        }
+        self.shared.rt.spawn(async move {
+            let program = rfd::AsyncFileDialog::new()
+                .pick_file()
+                .await
+                .map(|f| f.path().to_path_buf());
+            on_ui(move |c| {
+                c.choosing_pico8.set(false);
+                if let Some(program) = program {
+                    c.set_pico8_program(Some(&program));
+                }
+            });
+        });
+    }
+
+    pub(super) fn set_pico8_program(&self, program: Option<&std::path::Path>) {
+        self.shared.store.lock().unwrap().set_pico8_program(program);
+        self.show_pico8_program();
+    }
+
     /// Sets where RomM's library is on this computer, or clears it.
     pub(super) fn set_library_folder(&self, folder: Option<&std::path::Path>) {
         if self.running.borrow().is_some() || self.preparing.get() {
@@ -1007,6 +1099,20 @@ impl Controller {
                 .set_library_folder(&server, folder);
         }
         self.show_library_folder();
+    }
+
+    /// Frees the room kept discs take, once the player no longer keeps them. A running game may
+    /// be reading its disc, so it's left until that game closes.
+    pub(super) fn drop_unpacked_discs(&self) {
+        if self.prefs.get().keep_unpacked_discs
+            || self.running.borrow().is_some()
+            || self.preparing.get()
+        {
+            return;
+        }
+        self.shared.rt.spawn_blocking(|| {
+            let _ = std::fs::remove_dir_all(paths::unpacked_dir());
+        });
     }
 
     pub(super) fn clear_images(&self) {

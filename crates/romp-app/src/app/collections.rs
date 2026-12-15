@@ -5,6 +5,7 @@ use crate::romm::types::RemoteCollection;
 use crate::store::{CollectionItem, CollectionKind, PlatformItem, Scope};
 use crate::{Membership, SidebarEntry};
 use slint::{Image, ModelRc, VecModel};
+use std::cmp::Reverse;
 use tr::tr;
 
 const AUTO_SECTIONS: [(&str, &str, CollectionKind); 3] = [
@@ -102,6 +103,17 @@ pub(super) fn filter_platforms<'a>(
                     .any(|name| fold(name).contains(&filter))
         })
         .collect()
+}
+
+/// The consoles in the order `Preferences::console_order` names, from the store's order by
+/// name, which stays among consoles of the same year and those with none.
+pub(super) fn order_platforms(mut platforms: Vec<PlatformItem>, order: u8) -> Vec<PlatformItem> {
+    match order {
+        1 => platforms.sort_by_key(|p| (p.release_year.is_none(), p.release_year)),
+        2 => platforms.sort_by_key(|p| (p.release_year.is_none(), Reverse(p.release_year))),
+        _ => {}
+    }
+    platforms
 }
 
 fn item(key: &str, name: &str, count: i64, glyph: &str) -> SidebarEntry {
@@ -244,7 +256,10 @@ impl Controller {
                 Vec::new()
             };
             (
-                store.platforms(downloaded_only),
+                order_platforms(
+                    store.platforms(downloaded_only),
+                    self.prefs.get().console_order,
+                ),
                 collections,
                 store.recent_count(downloaded_only),
                 store.recommended_count(downloaded_only),
@@ -411,11 +426,14 @@ impl Controller {
         let Some(ui) = self.ui() else { return };
         let names = self.sidebar_names.borrow();
         ui.set_heading(heading_for(&self.selected.borrow(), &names).into());
-        ui.set_filters_active(filters_active(
-            &self.library.borrow().filter.search,
-            &self.platform_filter.borrow(),
-            &self.selected.borrow(),
-        ));
+        ui.set_filters_active(
+            self.library.borrow().filter.min_players > 0
+                || filters_active(
+                    &self.library.borrow().filter.search,
+                    &self.platform_filter.borrow(),
+                    &self.selected.borrow(),
+                ),
+        );
         ui.set_heading_detail(games_label(self.library.borrow().games.len()).into());
     }
 
@@ -439,7 +457,9 @@ impl Controller {
         if let Some(ui) = self.ui() {
             ui.set_search("".into());
             ui.set_platform_filter("".into());
+            ui.set_players_index(0);
         }
+        self.library.borrow_mut().filter.min_players = 0;
         self.library.borrow_mut().filter.search.clear();
         self.platform_filter.borrow_mut().clear();
         self.reload_sidebar();
@@ -849,7 +869,34 @@ mod tests {
             name: name.into(),
             count: 1,
             aliases: Vec::new(),
+            release_year: None,
         }
+    }
+
+    #[test]
+    fn consoles_order_by_release_year_with_yearless_ones_last() {
+        let dated = |id, name, year| PlatformItem {
+            release_year: Some(year),
+            ..console(id, "x", name)
+        };
+        let by_name = vec![
+            console(1, "3do", "3DO"),
+            dated(2, "Game Boy", 1989),
+            dated(3, "Mega Drive", 1988),
+            console(4, "pico", "PICO-8"),
+            dated(5, "PC Engine", 1987),
+            dated(6, "SNES", 1990),
+            dated(7, "Super Grafx", 1989),
+        ];
+        let ids = |order| -> Vec<i64> {
+            order_platforms(by_name.clone(), order)
+                .iter()
+                .map(|p| p.id)
+                .collect()
+        };
+        assert_eq!(ids(0), [1, 2, 3, 4, 5, 6, 7]);
+        assert_eq!(ids(1), [5, 3, 2, 7, 6, 1, 4]);
+        assert_eq!(ids(2), [6, 2, 7, 3, 5, 1, 4]);
     }
 
     #[test]

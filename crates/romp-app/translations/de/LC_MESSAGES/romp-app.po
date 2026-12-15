@@ -1,7 +1,7 @@
 msgid ""
 msgstr ""
 "Project-Id-Version: romp\n"
-"PO-Revision-Date: 2026-12-06 13:59\n"
+"PO-Revision-Date: 2026-12-13 09:00\n"
 "Last-Translator: \n"
 "Language-Team: German\n"
 "Language: de_DE\n"
@@ -53,11 +53,11 @@ msgstr "Spielstände und Speicherzustände werden vor und nach dem Spielen mit R
 
 #: crates/romp-app/ui/app.slint
 msgid "Emulators taken care of"
-msgstr "Um Emulatoren kümmert sich Rompagnons"
+msgstr "Um Emulatoren kümmert sich RomP"
 
 #: crates/romp-app/ui/app.slint
-msgid "Rompagnons sets up the right emulator for each game and runs it in a sandbox."
-msgstr "Rompagnons richtet für jedes Spiel den passenden Emulator ein und führt ihn in einer Sandbox aus."
+msgid "RomP sets up the right emulator for each game and runs it in a sandbox."
+msgstr "RomP richtet für jedes Spiel den passenden Emulator ein und führt ihn in einer Sandbox aus."
 
 #: crates/romp-app/ui/app.slint
 msgid "Get started"
@@ -72,12 +72,12 @@ msgid "Enter the address you open RomM at in your browser."
 msgstr "Gib die Adresse ein, unter der du RomM im Browser öffnest."
 
 #: crates/romp-app/ui/app.slint
-msgid "Rompagnons works with RomM 5.0 or newer."
-msgstr "Rompagnons funktioniert mit RomM 5.0 oder neuer."
+msgid "RomP works with RomM 5.0 or newer."
+msgstr "RomP funktioniert mit RomM 5.0 oder neuer."
 
 #: crates/romp-app/ui/app.slint
-msgid "This computer has no keychain, so your sign-in will be kept in a file in Rompagnons' data folder that only your user account can read."
-msgstr "Dieser Computer hat keinen Schlüsselbund, daher wird deine Anmeldung in einer Datei im Datenordner von Rompagnons gespeichert, die nur dein Benutzerkonto lesen kann."
+msgid "This computer has no keychain, so your sign-in will be kept in a file in RomP's data folder that only your user account can read."
+msgstr "Dieser Computer hat keinen Schlüsselbund, daher wird deine Anmeldung in einer Datei im Datenordner von RomP gespeichert, die nur dein Benutzerkonto lesen kann."
 
 #: crates/romp-app/ui/app.slint
 #: crates/romp-app/ui/app.slint
@@ -116,7 +116,6 @@ msgstr "Warte auf Genehmigung… ({}:{}{})"
 msgid "Try again"
 msgstr "Erneut versuchen"
 
-#: crates/romp-app/ui/app.slint
 #: crates/romp-app/ui/app.slint
 msgid "Downloaded"
 msgstr "Heruntergeladen"
@@ -240,16 +239,44 @@ msgid "Clear search"
 msgstr "Suche löschen"
 
 #: crates/romp-app/ui/app.slint
-msgid "Name"
-msgstr "Name"
+msgid "Show games for any number of players"
+msgstr ""
 
 #: crates/romp-app/ui/app.slint
-msgid "Date added"
-msgstr "Hinzugefügt am"
+msgid "Show games for at least 2 players"
+msgstr ""
 
 #: crates/romp-app/ui/app.slint
-msgid "Last played"
-msgstr "Zuletzt gespielt"
+msgid "Show games for at least 4 players"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+msgid "Sort by name (A–Z)"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+msgid "Sort by date added (newest first)"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+msgid "Sort by last played (most recent first)"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+msgid "Recently played games are always sorted by last played"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+msgid "Only downloaded games are available offline"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+msgid "Show all games"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+msgid "Show only downloaded games"
+msgstr ""
 
 #: crates/romp-app/ui/app.slint
 msgid "Surprise me: open a random game from this list"
@@ -260,28 +287,28 @@ msgid "Refresh library"
 msgstr "Bibliothek aktualisieren"
 
 #: crates/romp-app/ui/app.slint
-msgid "Downloading Rompagnons {}… {}%"
+msgid "Downloading RomP {}… {}%"
 msgstr ""
 
 #: crates/romp-app/ui/app.slint
-msgid "Installing Rompagnons {}…"
+msgid "Installing RomP {}…"
 msgstr ""
 
 #: crates/romp-app/ui/app.slint
-msgid "Rompagnons {} is available. Run “brew upgrade romp” to update."
-msgstr "Rompagnons {} ist verfügbar. Führe zum Aktualisieren “brew upgrade romp” aus."
+msgid "RomP {} is available. Run “brew upgrade romp” to update."
+msgstr "RomP {} ist verfügbar. Führe zum Aktualisieren “brew upgrade romp” aus."
 
 #: crates/romp-app/ui/app.slint
-msgid "Rompagnons {} is available. Close the game to update."
+msgid "RomP {} is available. Close the game to update."
 msgstr ""
 
 #: crates/romp-app/ui/app.slint
-msgid "Rompagnons {} is available. Update now?"
+msgid "RomP {} is available. Update now?"
 msgstr ""
 
 #: crates/romp-app/ui/app.slint
-msgid "Rompagnons {} is available."
-msgstr "Rompagnons {} ist verfügbar."
+msgid "RomP {} is available."
+msgstr "RomP {} ist verfügbar."
 
 #: crates/romp-app/ui/app.slint
 msgid "Update"
@@ -300,8 +327,8 @@ msgid "Skip this version"
 msgstr "Diese Version überspringen"
 
 #: crates/romp-app/ui/app.slint
-msgid "Hide until Rompagnons restarts"
-msgstr "Bis zum Neustart von Rompagnons ausblenden"
+msgid "Hide until RomP restarts"
+msgstr "Bis zum Neustart von RomP ausblenden"
 
 #: crates/romp-app/ui/app.slint
 msgid "Loading your library…"
@@ -397,6 +424,34 @@ msgstr "Ab hier spielen"
 msgid "Delete"
 msgstr "Löschen"
 
+#: crates/romp-app/ui/app.slint
+msgid "Translation patches and hacks"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+msgid "Playthrough"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+msgid "New playthrough name"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+msgid "Create"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+msgid "History"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+msgid "Steam achievements"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+msgid "Reveal hidden achievement"
+msgstr ""
+
 #: crates/romp-app/ui/app.slint crates/romp-app/ui/game.slint
 msgid "Achievements"
 msgstr "Errungenschaften"
@@ -462,6 +517,14 @@ msgid "Press F11 in a game to switch at any time."
 msgstr "Drücke F11 in einem Spiel, um jederzeit zu wechseln."
 
 #: crates/romp-app/ui/app.slint
+msgid "Keep unpacked discs"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+msgid "Disc games kept in a zip or .7z start faster after the first time. An unpacked disc takes as much room as the disc itself."
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
 msgid "Game volume"
 msgstr "Spiellautstärke"
 
@@ -502,12 +565,36 @@ msgid "Dark"
 msgstr "Dunkel"
 
 #: crates/romp-app/ui/app.slint
+msgid "Console order"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+msgid "The order of consoles in the sidebar. Release years come from RomM 5.5 or newer; a console with no year comes last."
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+msgid "By name"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+msgid "Oldest first"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+msgid "Newest first"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
 msgid "Check for updates"
 msgstr "Nach Updates suchen"
 
 #: crates/romp-app/ui/app.slint
-msgid "Once a day, Rompagnons asks GitHub for its newest version, and tells you when there is one."
-msgstr "Einmal am Tag fragt Rompagnons bei GitHub nach seiner neuesten Version und sagt dir Bescheid, wenn es eine gibt."
+msgid "Once a day, RomP asks GitHub for its newest version, and tells you when there is one."
+msgstr "Einmal am Tag fragt RomP bei GitHub nach seiner neuesten Version und sagt dir Bescheid, wenn es eine gibt."
+
+#: crates/romp-app/ui/app.slint
+msgid "Help translate RomP on Crowdin"
+msgstr "Hilf mit, RomP auf Crowdin zu übersetzen"
 
 #: crates/romp-app/ui/app.slint
 msgid "Your RomM server and this device's access to it."
@@ -563,8 +650,8 @@ msgid "Signed in as {}"
 msgstr "Angemeldet als {}"
 
 #: crates/romp-app/ui/app.slint
-msgid "Games with achievements show them as you play. Rompagnons keeps a sign-in token, not your password."
-msgstr "Spiele mit Errungenschaften zeigen sie beim Spielen an. Rompagnons speichert ein Anmeldetoken, nicht dein Passwort."
+msgid "Games with achievements show them as you play. RomP keeps a sign-in token, not your password."
+msgstr "Spiele mit Errungenschaften zeigen sie beim Spielen an. RomP speichert ein Anmeldetoken, nicht dein Passwort."
 
 #: crates/romp-app/ui/app.slint
 msgid "Hardcore mode"
@@ -595,8 +682,8 @@ msgid "Sign in"
 msgstr "Anmelden"
 
 #: crates/romp-app/ui/app.slint
-msgid "Earn achievements while you play. Rompagnons keeps a sign-in token, not your password."
-msgstr "Verdiene Errungenschaften, während du spielst. Rompagnons speichert ein Anmeldetoken, nicht dein Passwort."
+msgid "Earn achievements while you play. RomP keeps a sign-in token, not your password."
+msgstr "Verdiene Errungenschaften, während du spielst. RomP speichert ein Anmeldetoken, nicht dein Passwort."
 
 #: crates/romp-app/ui/app.slint
 msgid "Username"
@@ -671,8 +758,8 @@ msgid "RomM's library on this computer"
 msgstr "RomM-Bibliothek auf diesem Computer"
 
 #: crates/romp-app/ui/app.slint
-msgid "Only for when this computer can open RomM's library folder itself: RomM runs here, or its library is mounted here. Choose the folder that holds RomM's roms folder, and games found in it play from there instead of being downloaded. Rompagnons only reads that folder, and its own downloads stay where they are. Emulators run in Rompagnons' sandbox, which stops them writing there on macOS and, as far as the system allows, on Windows and Linux."
-msgstr "Nur für den Fall, dass dieser Computer den Bibliotheksordner von RomM selbst öffnen kann: RomM läuft hier, oder seine Bibliothek ist hier eingebunden. Wähle den Ordner, der den roms-Ordner von RomM enthält; dort gefundene Spiele werden dann von dort gespielt statt heruntergeladen. Rompagnons liest diesen Ordner nur, und seine eigenen Downloads bleiben, wo sie sind. Emulatoren laufen in der Sandbox von Rompagnons, die sie unter macOS und, soweit das System es zulässt, unter Windows und Linux daran hindert, dort zu schreiben."
+msgid "Only for when this computer can open RomM's library folder itself: RomM runs here, or its library is mounted here. Choose the folder that holds RomM's roms folder, and games found in it play from there instead of being downloaded. RomP only reads that folder, and its own downloads stay where they are. Emulators run in RomP's sandbox, which stops them writing there on macOS and, as far as the system allows, on Windows and Linux."
+msgstr "Nur für den Fall, dass dieser Computer den Bibliotheksordner von RomM selbst öffnen kann: RomM läuft hier, oder seine Bibliothek ist hier eingebunden. Wähle den Ordner, der den roms-Ordner von RomM enthält; dort gefundene Spiele werden dann von dort gespielt statt heruntergeladen. RomP liest diesen Ordner nur, und seine eigenen Downloads bleiben, wo sie sind. Emulatoren laufen in der Sandbox von RomP, die sie unter macOS und, soweit das System es zulässt, unter Windows und Linux daran hindert, dort zu schreiben."
 
 #: crates/romp-app/ui/app.slint
 msgid "Not set"
@@ -693,6 +780,38 @@ msgstr "Einstellungen für den Emulator jeder Konsole. Änderungen gelten ab dem
 #: crates/romp-app/ui/app.slint
 msgid "None of the emulators on this computer has settings yet."
 msgstr "Keiner der Emulatoren auf diesem Computer hat noch Einstellungen."
+
+#: crates/romp-app/ui/app.slint
+msgid "PICO-8"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+msgid "Emulator"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+msgid "PICO-8 opens in a window of its own. Leave it with Ctrl+Q, or Alt+F4 on Windows."
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+msgid "To play in PICO-8 itself, say where your copy is below."
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+msgid "Where your own copy of PICO-8 is, if you have bought one. RomP looks in the usual place for it. In PICO-8, RomP's looks, menu and save sync don't reach the game, and what it saves is kept apart from FAKE-08's."
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+msgid "Not found"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+msgid "Where PICO-8 is"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+msgid "Choose program…"
+msgstr ""
 
 #: crates/romp-app/ui/app.slint
 msgid "How each console's games are drawn. In a game, Look in the game menu changes it live, so you can see the difference."
@@ -723,8 +842,25 @@ msgid "For controllers that say they're another kind."
 msgstr "Für Controller, die sich als eine andere Art ausgeben."
 
 #: crates/romp-app/ui/app.slint
+msgid "{} bound to {}"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+#: crates/romp-app/ui/app.slint
 msgid "Press…"
 msgstr "Drücke…"
+
+#: crates/romp-app/ui/app.slint
+msgid "Choose a button on the controller"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+msgid "Show list"
+msgstr ""
+
+#: crates/romp-app/ui/app.slint
+msgid "Show controller"
+msgstr ""
 
 #: crates/romp-app/ui/app.slint
 msgid "Reset to default"
@@ -739,7 +875,7 @@ msgid "Syncing saves…"
 msgstr ""
 
 #: crates/romp-app/ui/app.slint
-msgid "Rompagnons quits when it's done."
+msgid "RomP quits when it's done."
 msgstr ""
 
 #: crates/romp-app/ui/app.slint
@@ -747,8 +883,8 @@ msgid "Quit now"
 msgstr ""
 
 #: crates/romp-app/ui/app.slint
-msgid "What’s new in Rompagnons {}"
-msgstr "Neu in Rompagnons {}"
+msgid "What’s new in RomP {}"
+msgstr "Neu in RomP {}"
 
 #: crates/romp-app/ui/app.slint
 msgid "Full changelog"
@@ -799,8 +935,8 @@ msgid "Copy the last game’s log"
 msgstr "Protokoll des letzten Spiels kopieren"
 
 #: crates/romp-app/ui/app.slint
-msgid "Rompagnons and the emulators it downloads are each covered by their own license."
-msgstr "Rompagnons und die Emulatoren, die es herunterlädt, sind jeweils durch ihre eigene Lizenz abgedeckt."
+msgid "RomP and the emulators it downloads are each covered by their own license."
+msgstr "RomP und die Emulatoren, die es herunterlädt, sind jeweils durch ihre eigene Lizenz abgedeckt."
 
 #: crates/romp-app/ui/app.slint
 msgid "License"
@@ -958,23 +1094,28 @@ msgstr "Leer"
 msgid "No picture"
 msgstr "Kein Bild"
 
+#: crates/romp-app/ui/slots.slint
+msgid "Restore"
+msgstr ""
 
-#: crates/romp-app/ui/game.slint
-msgid "Not verified"
-msgstr "Nicht verifiziert"
+#: crates/romp-app/ui/slots.slint
+msgid "Unpin"
+msgstr ""
 
-#: crates/romp-app/ui/game.slint
-msgid "Start the Nuzlocke"
-msgstr "Nuzlocke starten"
+#: crates/romp-app/ui/slots.slint
+msgid "Pin"
+msgstr ""
 
-#: crates/romp-app/ui/game.slint
-msgid "Click again to confirm"
-msgstr "Erneut klicken zum Bestätigen"
+#: crates/romp-app/ui/slots.slint
+msgid "Current"
+msgstr ""
 
-#: crates/romp-app/ui/game.slint
-msgid "To remove"
-msgstr "Zu entfernen"
+#: crates/romp-app/ui/slots.slint
+#: crates/romp-app/ui/slots.slint
+msgid "Pinned"
+msgstr ""
 
-#: app.slint
-msgid "Rompagnons is based on RomP by Beshr Kayali Reinholdsson (https://github.com/RompEmu/RomP), under the GPL-3.0 license."
-msgstr "Rompagnons basiert auf RomP von Beshr Kayali Reinholdsson (https://github.com/RompEmu/RomP), unter der GPL-3.0-Lizenz."
+#: crates/romp-app/ui/slots.slint
+msgid "Not used"
+msgstr ""
+
