@@ -1,6 +1,12 @@
 //! Fiches d'équipe en clair extraites des états mGBA de ROM hacks GBA (RAM réelle,
 //! pas de contenu de ROM) : octet de compteur (0x02024029) suivi des 600 octets
 //! de l'équipe (0x02024284), soit 601 octets par fixture.
+//!
+//! `runbun_equipes.bin` est d'un autre type : plage RAM 0x02023A90..0x02023F50
+//! (adresse de base 0x0202_3A90, 1216 octets) extraite de l'état mGBA d'une
+//! partie de Pokémon Run & Bun, couvrant le compteur et l'équipe du joueur
+//! (0x02023A95 / 0x02023A98) et l'équipe adverse à +0x258 (0x02023CF0). Fiches
+//! PK3 chiffrées standard, utilisée par les tests de romp-runner.
 
 use romp_pkmem::gen3::{decode_party, looks_clear_pk3, pk3_from_clear, PK3_PARTY_SIZE};
 
