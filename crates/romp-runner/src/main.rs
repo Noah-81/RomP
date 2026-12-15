@@ -529,6 +529,8 @@ fn run(args: &Args, frontend: &mut Frontend, link: &Link) -> anyhow::Result<()> 
                         }
                         _ => None,
                     };
+                    // Sans cette trace, un suivi qui ne démarre pas est invisible dans les journaux
+                    info!(core = ?core_name, actif = nuzlocke.is_some(), "suivi Nuzlocke");
                 }
                 AppMsg::SetOption { key, value } => {
                     let stem = args.core.file_stem().and_then(|s| s.to_str());

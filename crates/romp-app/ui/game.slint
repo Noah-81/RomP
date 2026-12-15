@@ -155,7 +155,10 @@ component NuzlockePanel inherits Rectangle {
     property <length> encounter-height: root.encounter.name == "" ? 0px : 54px;
     property <bool> can-start: !root.demarre && root.team.length > 0;
     property <length> start-height: root.can-start ? 30px : 0px;
-    property <int> team-rows: max(1, ceil(root.team.length / 2));
+    // Une seule colonne dans une bande étroite : à deux, les cartes passent sous 112 px
+    // et perdent leur sprite.
+    property <int> columns: root.width >= 250px ? 2 : 1;
+    property <int> team-rows: max(1, ceil(root.team.length / root.columns));
     if root.status != "": Text {
         y: 0px;
         width: parent.width;
@@ -197,10 +200,10 @@ component NuzlockePanel inherits Rectangle {
     }
     for member[i] in root.team: NuzlockeCard {
         member: member;
-        width: max(0px, (parent.width - 16px) / 2);
+        width: max(0px, (parent.width - 12px - (parent.columns - 1) * 4px) / parent.columns);
         height: min(70px, max(0px, (parent.height - parent.header-height - parent.encounter-height - parent.start-height) / parent.team-rows - 4px));
-        x: 6px + mod(i, 2) * (self.width + 4px);
-        y: parent.header-height + parent.encounter-height + floor(i / 2) * (self.height + 4px);
+        x: 6px + mod(i, parent.columns) * (self.width + 4px);
+        y: parent.header-height + parent.encounter-height + floor(i / parent.columns) * (self.height + 4px);
     }
     if root.can-start: start-button := Rectangle {
         // Pointer only: the panel is declared above the game's TouchArea, so the click

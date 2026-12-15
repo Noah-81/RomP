@@ -368,6 +368,7 @@ impl Watch {
             return None;
         }
         self.previous = team.to_vec();
+        tracing::info!(code = %self.code, octets = team.len(), "équipe Nuzlocke changée");
         Some(RunnerMsg::NuzlockeTeam(
             (!team.is_empty()).then(|| self.team_packet(team)),
         ))

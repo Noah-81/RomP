@@ -556,7 +556,11 @@ async fn send_team(
     loop {
         let request = client.request(reqwest::Method::POST, path).json(&body);
         match client.send(request).await {
-            Ok(response) => return response.json().await.ok().flatten(),
+            Ok(response) => {
+                let panel: Option<Panel> = response.json().await.ok().flatten();
+                tracing::info!(reponse = panel.is_some(), "équipe Nuzlocke envoyée à l'Atelier");
+                return panel;
+            }
             Err(Error::Unreachable | Error::Status(429 | 500..=599)) => {
                 tokio::time::sleep(Duration::from_secs(5)).await;
                 // Retry the current team only while the game is open and there is no newer read.
@@ -564,7 +568,10 @@ async fn send_team(
                     return None;
                 }
             }
-            Err(_) => return None,
+            Err(error) => {
+                tracing::warn!(%error, "l'Atelier a refusé l'équipe Nuzlocke");
+                return None;
+            }
         }
     }
 }
