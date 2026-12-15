@@ -7,9 +7,11 @@ use std::process::ExitCode;
 use romp_pkmem::catalog::ProfileCatalog;
 use romp_pkmem::model::{Console, GameId, Generation};
 use romp_pkmem::profile::{GameProfile, SaveOffsets};
+use romp_pkmem::rominfo;
 use romp_pkmem::save;
 
-const USAGE: &str = "usage : pkmem <fichier_save> [--code <CODE> | --gen <gen1..gen7>]";
+const USAGE: &str =
+    "usage : pkmem <fichier_save> [--code <CODE> | --gen <gen1..gen7>]\n       pkmem rom <fichier.gba>";
 
 fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
@@ -17,6 +19,15 @@ fn main() -> ExitCode {
         eprintln!("{USAGE}");
         return ExitCode::from(2);
     };
+
+    // Sous-commande « rom » : analyse une ROM GBA Gen 3 (tables d'espèces).
+    if path == "rom" {
+        let Some(rom_path) = args.next() else {
+            eprintln!("usage : pkmem rom <fichier.gba>");
+            return ExitCode::from(2);
+        };
+        return rom_command(&rom_path);
+    }
 
     let mut code = None;
     let mut gen = None;
@@ -87,6 +98,58 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// Affiche les tables d'espèces extraites d'une ROM GBA Gen 3, avec le temps
+/// d'analyse et la résolution de quelques index internes.
+fn rom_command(path: &str) -> ExitCode {
+    let data = match std::fs::read(path) {
+        Ok(data) => data,
+        Err(err) => {
+            eprintln!("lecture de {path} impossible : {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let start = std::time::Instant::now();
+    let Some(species) = rominfo::analyze(&data) else {
+        eprintln!("{path} : aucune table d'espèces Gen 3 valide trouvée");
+        return ExitCode::FAILURE;
+    };
+    let elapsed = start.elapsed();
+    println!("ROM : {} octets", data.len());
+    println!(
+        "espèces : {} entrées (analyse en {:?})",
+        species.len(),
+        elapsed
+    );
+    println!(
+        "national fiable jusqu'à l'index interne {}",
+        species.trusted_national_max()
+    );
+    let anchors = species.anchors();
+    if anchors.is_empty() {
+        println!("ancres : aucune trouvée");
+    } else {
+        println!("ancres : {} trouvées", anchors.len());
+        for a in anchors {
+            let etat = if a.matches { "OK" } else { "DISCORD" };
+            println!(
+                "  index {:>4} -> lu {:>4}, attendu {:>4} ({etat})",
+                a.internal, a.actual_national, a.expected_national
+            );
+        }
+    }
+    let last = species.len() as u16 - 1;
+    for internal in [1u16, 252, 277, 386, 411, 528, last] {
+        match species.resolve(internal) {
+            Some(r) => println!(
+                "  index {internal:>4} -> national {:>4} « {} » (fiable : {})",
+                r.national, r.name, r.national_trusted
+            ),
+            None => println!("  index {internal:>4} -> aucune espèce"),
+        }
+    }
+    ExitCode::SUCCESS
 }
 
 fn parse_generation(arg: &str) -> Option<Generation> {

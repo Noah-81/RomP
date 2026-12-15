@@ -9,6 +9,7 @@ pub mod gen6_7;
 pub mod model;
 pub mod profile;
 pub mod ram;
+pub mod rominfo;
 pub mod save;
 
 #[cfg(test)]

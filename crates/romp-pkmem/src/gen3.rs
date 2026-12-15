@@ -117,20 +117,51 @@ fn national_species(internal: u16) -> Option<u16> {
     }
 }
 
-/// Décode un caractère de la table propriétaire de la génération 3 (version occidentale).
-fn decode_char(b: u8) -> char {
+/// Décode un caractère de la table propriétaire de la génération 3 (version
+/// occidentale). Les ROM françaises utilisent en plus des accents dans les
+/// octets 0x01..=0x1F (0x06 = É, 0x1A = è, 0x1B = é, etc.) et la ponctuation
+/// ASCII dans 0x21..=0x3F. Tout octet inconnu devient '?' : jamais de panique.
+pub(crate) fn decode_char(b: u8) -> char {
     match b {
         0x00 => ' ',
+        0x01..=0x15 => "ÀÁÂÇÈÉÊËÌÎÏÒÓÔÕÖÙÚÛÜÝ"
+            .chars()
+            .nth((b - 0x01) as usize)
+            .unwrap_or('?'),
+        0x16..=0x1F => "àáâçèéêëìí".chars().nth((b - 0x16) as usize).unwrap_or('?'),
+        0x21..=0x2F => "!\"#$%&'()*+,-./"
+            .chars()
+            .nth((b - 0x21) as usize)
+            .unwrap_or('?'),
+        0x30..=0x39 => char::from(b'0' + (b - 0x30)),
+        0x3A..=0x3F => ":;<=>?".chars().nth((b - 0x3A) as usize).unwrap_or('?'),
+        0x61..=0x7A => char::from(b'a' + (b - 0x61)),
         0xA1..=0xAA => char::from(b'0' + (b - 0xA1)),
         0xAB => '!',
         0xAC => '?',
         0xAD => '.',
         0xAE => '-',
+        0xAF => '…',
+        0xB1 => '\'',
+        0xB5 => '♂',
+        0xB6 => '♀',
         0xB8 => ',',
         0xBB..=0xD4 => char::from(b'A' + (b - 0xBB)),
         0xD5..=0xEE => char::from(b'a' + (b - 0xD5)),
+        0xEF => 'é',
         _ => '?',
     }
+}
+
+/// Indique si un octet peut faire partie d'une chaîne de caractères Gen 3
+/// occidentale (hors terminateur 0xFF) : accents 0x01..=0x1F, ponctuation et
+/// chiffres ASCII 0x21..=0x3F, minuscules 0x61..=0x7A, bloc graphique 0xA1..=0xF4.
+pub(crate) fn is_gen3_text_byte(b: u8) -> bool {
+    (0x01..=0x1F).contains(&b)
+        || (0x21..=0x3F).contains(&b)
+        || (0x61..=0x7A).contains(&b)
+        || (0xA1..=0xF4).contains(&b)
+        || b == 0x00
 }
 
 fn decode_nickname(raw: &[u8]) -> String {
@@ -421,6 +452,29 @@ mod tests {
             assert_eq!(pk3_from_clear(&clear), Some(enc));
         }
         assert_eq!(pk3_from_clear(&[0u8; 99]), None);
+    }
+
+    #[test]
+    fn decodes_full_western_charset() {
+        assert_eq!(decode_char(0x00), ' ');
+        assert_eq!(decode_char(0x06), 'É'); // Évoli en ROM française
+        assert_eq!(decode_char(0x1A), 'è'); // Salamèche
+        assert_eq!(decode_char(0x1B), 'é'); // Mélofée
+        assert_eq!(decode_char(0x27), '\''); // apostrophe
+        assert_eq!(decode_char(0xAD), '.'); // « M. Mime »
+        assert_eq!(decode_char(0xB5), '♂'); // Nidoran♂
+        assert_eq!(decode_char(0xB6), '♀'); // Nidoran♀
+        assert_eq!(decode_char(0xBB), 'A');
+        assert_eq!(decode_char(0xD5), 'a');
+        assert_eq!(decode_char(0xA1), '0');
+        assert_eq!(decode_char(0xF5), '?'); // inconnu : jamais de panique
+        assert_eq!(decode_char(0xFF), '?');
+        for b in 0..=0xFFu8 {
+            assert!(
+                is_gen3_text_byte(b)
+                    == matches!(b, 0x00..=0x1F | 0x21..=0x3F | 0x61..=0x7A | 0xA1..=0xF4)
+            );
+        }
     }
 
     #[test]
