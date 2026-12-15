@@ -264,8 +264,8 @@ component NuzlockeSpriteChip inherits Rectangle {
         alignment: center;
         Image {
             source: root.member.sprite;
-            width: min(root.show-text ? 32px : 28px, max(8px, parent.width - 6px));
-            height: min(root.show-text ? 32px : 26px, max(8px, parent.height - (root.show-text ? 24px : 10px)));
+            width: root.show-text ? 32px : 28px;
+            height: root.show-text ? 32px : 26px;
             image-fit: contain;
             image-rendering: pixelated;
         }
@@ -311,8 +311,7 @@ component NuzlockeSingleTeam inherits Rectangle {
         for member[i] in root.team: NuzlockeSpriteChip {
             member: member;
             show-text: root.column;
-            horizontal-stretch: 1;
-            vertical-stretch: root.column ? 1 : 0;
+            height: root.column ? 56px : 40px;
         }
         if root.can-start: start-button := Rectangle {
             // Pointer only: the strip is declared above the game's TouchArea, so the
@@ -1291,7 +1290,7 @@ export component GameWindow inherits Window {
             x: frame.x + frame.width - self.width - 4px;
             y: frame.y + 4px;
             width: 42px;
-            height: min(frame.height - 8px, self.preferred-height);
+            height: min(frame.height - 8px, 8px + root.nuzlocke-team.length * 44px + (root.nuzlocke-demarre ? 0px : 30px));
             team: root.nuzlocke-team;
             demarre: root.nuzlocke-demarre;
             start-nuzlocke => { root.start-nuzlocke(); }
