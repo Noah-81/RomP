@@ -416,6 +416,7 @@ mod tests {
             file_name: name.into(),
             file_path: path.into(),
             file_size_bytes: 1,
+            missing_from_fs: false,
             sha1_hash: None,
             category: None,
         }
@@ -432,6 +433,7 @@ mod tests {
             ra_hash: None,
             ra_id: None,
             merged_ra_metadata: None,
+            steam_metadata: None,
             channel_file_id: None,
         }
     }

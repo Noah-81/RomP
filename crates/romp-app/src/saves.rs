@@ -248,6 +248,8 @@ pub struct GameSaves {
     /// For a multi-file game started with a file other than the one Rompagnons picks, that file's
     /// name: its saves and states are its own, in their own folder and RomM slot.
     pub variant: Option<String>,
+    pub playthrough: Option<String>,
+    pub patched: bool,
     /// The emulator whose states these are, when it isn't the platform's default: its states
     /// live in a folder of their own, as a state from one emulator can't be loaded by another.
     pub states_core: Option<String>,
@@ -584,9 +586,9 @@ pub fn in_game_save_status(
 
 /// Systems whose in-game saves are the same bytes whichever emulator wrote them: raw save RAM,
 /// or a standard memory card.
-const SAVES_CARRY_OVER: [&str; 14] = [
-    "nes", "famicom", "snes", "sfam", "gb", "gbc", "sgb", "gba", "genesis", "sms", "gamegear",
-    "nds", "psx", "ps2",
+const SAVES_CARRY_OVER: [&str; 15] = [
+    "nes", "famicom", "snes", "sfam", "gb", "gbc", "sgb", "gba", "genesis", "sega32", "sms",
+    "gamegear", "nds", "psx", "ps2",
 ];
 const PS1_CARD_BYTES: usize = 131_072;
 const PS2_CARD_BYTES: usize = 8_650_752;
@@ -622,7 +624,9 @@ pub fn server_saves(
 
 /// Another emulator's save in the form Rompagnons's emulator reads, or None when it can't be used.
 pub fn adapt_other_save(platform_slug: &str, bytes: Vec<u8>) -> Option<Vec<u8>> {
-    if !SAVES_CARRY_OVER.contains(&platform_slug) || bytes.is_empty() {
+    // Some clients upload a save zipped, which RomM older than 5.5 hands back as it is; no
+    // emulator here reads its save from a zip.
+    if !SAVES_CARRY_OVER.contains(&platform_slug) || bytes.is_empty() || is_zip(&bytes) {
         return None;
     }
     match platform_slug {
@@ -711,7 +715,7 @@ fn gamecube_checksum(bytes: &[u8]) -> (u16, u16) {
 }
 
 /// Systems whose saves RomM 5.5 converts for the core that reads them.
-pub const SAVES_ROMM_CONVERTS: [&str; 5] = ["nds", "gba", "genesis", "sms", "gamegear"];
+pub const SAVES_ROMM_CONVERTS: [&str; 6] = ["nds", "gba", "genesis", "sega32", "sms", "gamegear"];
 
 /// An empty archive starts with its end record rather than a file, so it counts as well.
 pub fn is_zip(bytes: &[u8]) -> bool {
@@ -1402,6 +1406,8 @@ mod tests {
             emulator: states_core.unwrap_or("mednafen_psx_hw").into(),
             save_file: "memcard.mcd".into(),
             save_emulator: "mednafen_psx_hw".into(),
+            patched: false,
+            playthrough: None,
             variant: variant.map(Into::into),
             states_core: states_core.map(Into::into),
             state_base: "Zelda".into(),
@@ -1710,6 +1716,12 @@ mod tests {
             })
         );
         assert_eq!(server_saves(&server, "n64", "mupen64plus_next").other, None);
+        assert_eq!(
+            server_saves(&server, "sega32", "picodrive")
+                .other
+                .map(|s| s.id),
+            Some(8)
+        );
         assert_eq!(server_saves(&[], "gba", "mgba"), ServerSaves::default());
     }
 
@@ -1720,6 +1732,8 @@ mod tests {
             Some(b"raw".to_vec())
         );
         assert_eq!(adapt_other_save("gba", Vec::new()), None);
+        assert_eq!(adapt_other_save("gba", b"PK\x03\x04zipped".to_vec()), None);
+        assert_eq!(adapt_other_save("sega32", b"PK\x05\x06".to_vec()), None);
         assert_eq!(
             adapt_other_save("psx", vec![0; 131_072]).map(|b| b.len()),
             Some(131_072)
@@ -1810,6 +1824,8 @@ mod tests {
             emulator: "snes9x".into(),
             save_file: SRAM_FILE.into(),
             save_emulator: "snes9x".into(),
+            patched: false,
+            playthrough: None,
             variant: None,
             states_core: None,
             state_base: "Zelda".into(),
@@ -2128,6 +2144,8 @@ mod tests {
             emulator: "azahar".into(),
             save_file,
             save_emulator,
+            patched: false,
+            playthrough: None,
             variant: None,
             states_core: None,
             state_base: "Zelda".into(),
@@ -2211,6 +2229,8 @@ mod tests {
             emulator: "vita3k".into(),
             save_file,
             save_emulator,
+            patched: false,
+            playthrough: None,
             variant: None,
             states_core: None,
             state_base: "Zelda".into(),
@@ -2308,6 +2328,8 @@ mod tests {
             emulator: "dosbox_pure".into(),
             save_file: "Strike Commander (1993).pure.zip".into(),
             save_emulator: "dosbox_pure".into(),
+            patched: false,
+            playthrough: None,
             variant: None,
             states_core: None,
             state_base: "Zelda".into(),
@@ -2336,6 +2358,8 @@ mod tests {
             emulator: "armsx2".into(),
             save_file: ARMSX2_CARD.into(),
             save_emulator: PS2_CARD_EMULATOR.into(),
+            patched: false,
+            playthrough: None,
             variant: None,
             states_core: None,
             state_base: "Zelda".into(),
@@ -2377,6 +2401,8 @@ mod tests {
                 emulator: "snes9x".into(),
                 save_file: SRAM_FILE.into(),
                 save_emulator: "snes9x".into(),
+                patched: false,
+                playthrough: None,
                 variant: None,
                 states_core: None,
                 state_base: "Zelda".into(),
@@ -2886,6 +2912,18 @@ mod tests {
         }
 
         #[tokio::test]
+        async fn a_32x_save_comes_converted_for_picodrive() {
+            let server = MockServer::start().await;
+            romm_5_5(&server).await;
+            converted(&server, "picodrive", as_file("Chaotix.srm", b"converted")).await;
+            plain(&server, b"plain", 0).await;
+            let bytes = other_save_bytes(&client(&server), "dev", "sega32", "picodrive", 8)
+                .await
+                .unwrap();
+            assert_eq!(bytes.as_deref(), Some(&b"converted"[..]));
+        }
+
+        #[tokio::test]
         async fn a_converted_save_counts_whatever_the_case_of_its_extension() {
             let server = MockServer::start().await;
             romm_5_5(&server).await;
@@ -3048,6 +3086,8 @@ mod tests {
                 emulator: "snes9x".into(),
                 save_file: SRAM_FILE.into(),
                 save_emulator: "snes9x".into(),
+                patched: false,
+                playthrough: None,
                 variant: None,
                 states_core: None,
                 state_base: "Zelda".into(),

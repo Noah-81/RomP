@@ -2,7 +2,7 @@ mod collections;
 
 pub use collections::{CollectionItem, CollectionKind, CollectionRecord};
 
-use crate::romm::types::{Platform, PlayStatus, Progress, Rom, RomMetadata};
+use crate::romm::types::{Platform, PlayStatus, Progress, Rom, RomMetadata, ServerFile};
 use crate::versions;
 use rusqlite::{params, Connection};
 use std::collections::BTreeMap;
@@ -16,6 +16,7 @@ pub struct PlatformItem {
     pub count: i64,
     /// RomM's short name for the console and the others it goes by.
     pub aliases: Vec<String>,
+    pub release_year: Option<i32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,6 +65,7 @@ pub struct GameDetail {
     pub screenshots: Vec<String>,
     /// The file name, when the game has other versions to tell it from.
     pub version_file: Option<String>,
+    pub server_file: ServerFile,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -132,6 +134,7 @@ pub struct GameFilter {
     pub scope: Scope,
     pub search: String,
     pub downloaded_only: bool,
+    pub min_players: i32,
     pub sort: SortOrder,
 }
 
@@ -207,6 +210,13 @@ fn resolution_override_key(server: &str, rom_id: i64) -> String {
     format!("resolution:{}:{}", crate::paths::server_key(server), rom_id)
 }
 
+/// RomM reports counts as numbers or ranges, and may leave a count unknown.
+fn player_capacity(count: &str) -> Option<u32> {
+    let count = count.trim().trim_end_matches('+');
+    let upper = count.rsplit(['-', '–']).next()?;
+    upper.trim().parse().ok()
+}
+
 impl Store {
     pub fn open(path: &Path) -> rusqlite::Result<Self> {
         if let Some(dir) = path.parent() {
@@ -221,6 +231,17 @@ impl Store {
     }
 
     fn init(conn: Connection) -> rusqlite::Result<Self> {
+        conn.create_scalar_function(
+            "player_capacity",
+            1,
+            rusqlite::functions::FunctionFlags::SQLITE_DETERMINISTIC,
+            |ctx| {
+                Ok(ctx
+                    .get::<Option<String>>(0)?
+                    .as_deref()
+                    .and_then(player_capacity))
+            },
+        )?;
         conn.execute_batch(SCHEMA)?;
         let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         if version < 1 {
@@ -418,6 +439,24 @@ impl Store {
                  COMMIT;",
             )?;
         }
+        if version < 20 {
+            conn.execute_batch(
+                "BEGIN;
+                 ALTER TABLE platforms ADD COLUMN release_year INTEGER;
+                 PRAGMA user_version = 20;
+                 COMMIT;",
+            )?;
+        }
+        if version < 21 {
+            // Every game is asked for again, to learn which ones the server has no file for.
+            conn.execute_batch(
+                "BEGIN;
+                 ALTER TABLE games ADD COLUMN server_file INTEGER NOT NULL DEFAULT 0;
+                 DELETE FROM kv WHERE key = 'last_sync_at';
+                 PRAGMA user_version = 21;
+                 COMMIT;",
+            )?;
+        }
         Ok(Self { conn })
     }
 
@@ -493,8 +532,16 @@ impl Store {
             .expect("clear platforms");
         for p in platforms {
             tx.execute(
-                "INSERT INTO platforms (id, slug, name, category, aliases) VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![p.id, p.slug, p.display_name, p.category, aliases_json(p)],
+                "INSERT INTO platforms (id, slug, name, category, aliases, release_year)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![
+                    p.id,
+                    p.slug,
+                    p.display_name,
+                    p.category,
+                    aliases_json(p),
+                    p.first_release_year
+                ],
             )
             .expect("insert platform");
         }
@@ -508,8 +555,8 @@ impl Store {
             tx.execute(
                 "INSERT INTO games
                  (id, platform_id, title, summary, updated_at, cover_small, cover_large, size_bytes,
-                  meta, screenshots, added_at, last_played, card, fs_name)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+                  meta, screenshots, added_at, last_played, card, fs_name, server_file)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
                  ON CONFLICT(id) DO UPDATE SET
                    platform_id = excluded.platform_id, title = excluded.title,
                    summary = excluded.summary, updated_at = excluded.updated_at,
@@ -517,6 +564,7 @@ impl Store {
                    size_bytes = excluded.size_bytes, meta = excluded.meta,
                    screenshots = excluded.screenshots, added_at = excluded.added_at,
                    card = excluded.card, fs_name = excluded.fs_name,
+                   server_file = excluded.server_file,
                    last_played = NULLIF(MAX(COALESCE(last_played, 0),
                                             COALESCE(excluded.last_played, 0)), 0)",
                 params![
@@ -535,7 +583,8 @@ impl Store {
                     r.added_at(),
                     r.last_played(),
                     r.match_ids.card(r.platform_id, r.id),
-                    fs_name
+                    fs_name,
+                    r.server_file().code()
                 ],
             )
             .expect("upsert game");
@@ -619,7 +668,8 @@ impl Store {
             .conn
             .prepare(&format!(
                 "WITH {SHOWN}
-                 SELECT p.id, p.slug, p.name, SUM(s.entries), p.aliases FROM platforms p
+                 SELECT p.id, p.slug, p.name, SUM(s.entries), p.aliases, p.release_year
+                 FROM platforms p
                  JOIN (SELECT DISTINCT platform_id, card FROM games) g ON g.platform_id = p.id
                  JOIN shown s ON s.card = g.card
                  GROUP BY p.id HAVING SUM(s.entries) > 0 ORDER BY p.name COLLATE NOCASE",
@@ -632,6 +682,7 @@ impl Store {
                 name: r.get(2)?,
                 count: r.get(3)?,
                 aliases: json_column(r.get(4)?),
+                release_year: r.get(5)?,
             })
         })
         .expect("query")
@@ -678,6 +729,7 @@ impl Store {
                      AND (?6 = 0 OR r.rom_id IS NOT NULL)
                      AND (?7 = 0 OR g.now_playing = 1)
                      AND (?8 = 0 OR g.backlogged = 1)
+                     AND (?9 = 0 OR player_capacity(json_extract(g.meta, '$.player_count')) >= ?9)
                  ),
                  favorites AS (
                    SELECT DISTINCT m.rom_id FROM collection_roms m
@@ -727,7 +779,8 @@ impl Store {
                 recent,
                 for_you,
                 now_playing,
-                backlog
+                backlog,
+                filter.min_players
             ],
             |r| {
                 Ok(GameItem {
@@ -818,6 +871,31 @@ impl Store {
                 |r| r.get(0),
             )
             .ok()
+    }
+
+    /// The player's own copy of PICO-8, as they chose it.
+    pub fn pico8_program(&self) -> Option<PathBuf> {
+        self.get("pico8_program").map(PathBuf::from)
+    }
+
+    pub fn set_pico8_program(&self, program: Option<&Path>) {
+        match program {
+            Some(program) => self.set("pico8_program", &program.to_string_lossy()),
+            None => self.remove("pico8_program"),
+        }
+    }
+
+    /// Whether PICO-8 games are to start in the player's own PICO-8 rather than FAKE-08.
+    pub fn plays_in_pico8(&self) -> bool {
+        self.get("pico8_plays").is_some()
+    }
+
+    pub fn set_plays_in_pico8(&self, plays: bool) {
+        if plays {
+            self.set("pico8_plays", "1");
+        } else {
+            self.remove("pico8_plays");
+        }
     }
 
     /// RomM's library folder on this computer, for one server: games found in it play from it.
@@ -1100,7 +1178,7 @@ impl Store {
                 "SELECT g.id, g.title, g.platform_id, COALESCE(p.slug, ''), COALESCE(p.name, ''),
                         g.summary, g.size_bytes, g.cover_small, g.cover_large, g.local_path,
                         p.category, g.meta, g.screenshots,
-                        CASE WHEN EXISTS ({linked}) THEN g.fs_name END
+                        CASE WHEN EXISTS ({linked}) THEN g.fs_name END, g.server_file
                  FROM games g LEFT JOIN platforms p ON p.id = g.platform_id WHERE g.id = ?1"),
                 [id],
                 |r| {
@@ -1119,6 +1197,7 @@ impl Store {
                         meta: json_column(r.get(11)?),
                         screenshots: json_column(r.get(12)?),
                         version_file: r.get(13)?,
+                        server_file: ServerFile::from_code(r.get(14)?),
                     })
                 },
             )
@@ -1365,6 +1444,7 @@ impl Store {
                  DELETE FROM pending_screenshots;
                  DELETE FROM collections; DELETE FROM collection_roms; DELETE FROM siblings;
                  DELETE FROM kv WHERE key = 'last_sync_at';
+                 DELETE FROM kv WHERE key GLOB 'playthrough:*' OR key GLOB 'patch:*' OR key GLOB 'patches:*';
                  DELETE FROM kv WHERE key LIKE 'channel\\_file:%' ESCAPE '\\';",
             )
             .expect("clear library");
@@ -1386,6 +1466,7 @@ mod tests {
             category: None,
             abbreviation: String::new(),
             alternative_names: Vec::new(),
+            first_release_year: None,
         }
     }
 
@@ -1551,6 +1632,26 @@ mod tests {
         assert_eq!(ids(&s, f(None, "TRI")), [11, 12]);
         assert_eq!(ids(&s, f(Some(2), "zel")), Vec::<i64>::new());
         assert_eq!(ids(&s, f(None, "50%_")), Vec::<i64>::new());
+    }
+
+    #[test]
+    fn player_filter_uses_the_upper_count_and_skips_unknowns() {
+        let mut store = Store::open_in_memory().unwrap();
+        for (id, count) in [(1, Some("1")), (2, Some("1-2")), (3, Some("4")), (4, None)] {
+            let mut game = rom(id, 1, &id.to_string(), "t");
+            game.metadatum = Some(RomMetadata {
+                player_count: count.map(str::to_owned),
+                ..Default::default()
+            });
+            store.upsert_games(&[game]);
+        }
+        let filter = |min_players| GameFilter {
+            min_players,
+            ..Default::default()
+        };
+        assert_eq!(ids(&store, filter(0)), [1, 2, 3, 4]);
+        assert_eq!(ids(&store, filter(2)), [2, 3]);
+        assert_eq!(ids(&store, filter(4)), [3]);
     }
 
     fn played(id: i64, platform: i64, name: &str, added: &str, last: Option<&str>) -> Rom {
@@ -1724,6 +1825,7 @@ mod tests {
                     name: "Game Boy".into(),
                     count: 1,
                     aliases: Vec::new(),
+                    release_year: None,
                 },
                 PlatformItem {
                     id: 1,
@@ -1731,6 +1833,7 @@ mod tests {
                     name: "SNES".into(),
                     count: 2,
                     aliases: Vec::new(),
+                    release_year: None,
                 }
             ]
         );
@@ -1874,6 +1977,7 @@ mod tests {
                 name: "SNES".into(),
                 count: 1,
                 aliases: Vec::new(),
+                release_year: None,
             }]
         );
     }
@@ -2013,6 +2117,113 @@ mod tests {
     }
 
     #[test]
+    fn platforms_carry_their_release_year() {
+        let mut s = Store::open_in_memory().unwrap();
+        s.replace_platforms(&[
+            Platform {
+                first_release_year: Some(1990),
+                ..platform(1, "SNES")
+            },
+            platform(2, "Game Boy"),
+        ]);
+        s.upsert_games(&[rom(5, 1, "Chrono Trigger", "t"), rom(6, 2, "Tetris", "t")]);
+        let years: Vec<_> = s
+            .platforms(false)
+            .into_iter()
+            .map(|p| (p.name, p.release_year))
+            .collect();
+        assert_eq!(
+            years,
+            [
+                ("Game Boy".to_string(), None),
+                ("SNES".to_string(), Some(1990))
+            ]
+        );
+    }
+
+    #[test]
+    fn a_version_19_database_gains_platform_release_years() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v19.db");
+        {
+            let s = Store::open(&path).unwrap();
+            s.conn
+                .execute_batch(
+                    "ALTER TABLE platforms DROP COLUMN release_year;
+                     ALTER TABLE games DROP COLUMN server_file; PRAGMA user_version = 19;",
+                )
+                .unwrap();
+        }
+        let mut s = Store::open(&path).unwrap();
+        s.replace_platforms(&[Platform {
+            first_release_year: Some(1990),
+            ..platform(1, "SNES")
+        }]);
+        s.upsert_games(&[rom(5, 1, "Chrono Trigger", "t")]);
+        assert_eq!(s.platforms(false)[0].release_year, Some(1990));
+    }
+
+    #[test]
+    fn the_players_pico8_is_remembered_until_cleared() {
+        let s = Store::open_in_memory().unwrap();
+        assert_eq!(s.pico8_program(), None);
+        s.set_pico8_program(Some(Path::new("/Applications/PICO-8.app")));
+        assert_eq!(
+            s.pico8_program(),
+            Some(PathBuf::from("/Applications/PICO-8.app"))
+        );
+        s.set_pico8_program(None);
+        assert_eq!(s.pico8_program(), None);
+        assert!(!s.plays_in_pico8());
+        s.set_plays_in_pico8(true);
+        assert!(s.plays_in_pico8());
+        s.set_plays_in_pico8(false);
+        assert!(!s.plays_in_pico8());
+    }
+
+    #[test]
+    fn a_game_says_whether_the_server_has_its_file() {
+        let mut s = seeded();
+        s.upsert_games(&[
+            Rom {
+                is_physical: true,
+                ..rom(30, 1, "On the shelf", "t")
+            },
+            Rom {
+                missing_from_fs: true,
+                ..rom(31, 1, "Lost", "t")
+            },
+            rom(32, 1, "Here", "t"),
+        ]);
+        let file = |id| s.game(id).unwrap().server_file;
+        assert_eq!(file(30), ServerFile::Physical);
+        assert_eq!(file(31), ServerFile::Missing);
+        assert_eq!(file(32), ServerFile::Present);
+        s.upsert_games(&[rom(31, 1, "Lost", "t2")]);
+        assert_eq!(s.game(31).unwrap().server_file, ServerFile::Present);
+    }
+
+    #[test]
+    fn a_version_20_database_asks_for_every_game_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v20.db");
+        {
+            let mut s = Store::open(&path).unwrap();
+            s.replace_platforms(&[platform(1, "SNES")]);
+            s.upsert_games(&[rom(5, 1, "Chrono Trigger", "t")]);
+            s.set("last_sync_at", "2026-01-01T00:00:00+00:00");
+            s.conn
+                .execute_batch(
+                    "ALTER TABLE games DROP COLUMN server_file; PRAGMA user_version = 20;",
+                )
+                .unwrap();
+        }
+        let s = Store::open(&path).unwrap();
+        assert_eq!(s.get("last_sync_at"), None);
+        assert_eq!(s.game(5).unwrap().server_file, ServerFile::Present);
+    }
+
+    #[test]
     fn game_detail_carries_metadata_screenshots_and_category() {
         let mut s = Store::open_in_memory().unwrap();
         s.replace_platforms(&[Platform {
@@ -2089,6 +2300,8 @@ mod tests {
                 .execute_batch(
                     "DROP INDEX games_card; ALTER TABLE games DROP COLUMN card;
                      ALTER TABLE games DROP COLUMN fs_name; ALTER TABLE games DROP COLUMN picked;
+                     ALTER TABLE platforms DROP COLUMN release_year;
+                     ALTER TABLE games DROP COLUMN server_file;
                      PRAGMA user_version = 12;",
                 )
                 .unwrap();
@@ -2110,6 +2323,8 @@ mod tests {
                     "DROP TABLE siblings; DROP INDEX games_card; ALTER TABLE games DROP COLUMN card;
                      ALTER TABLE games ADD COLUMN group_id INTEGER;
                      CREATE INDEX games_group ON games(group_id);
+                     ALTER TABLE platforms DROP COLUMN release_year;
+                     ALTER TABLE games DROP COLUMN server_file;
                      PRAGMA user_version = 13;",
                 )
                 .unwrap();
@@ -2136,6 +2351,8 @@ mod tests {
                     "DROP INDEX games_card; ALTER TABLE games DROP COLUMN card;
                      ALTER TABLE games ADD COLUMN group_id INTEGER;
                      CREATE INDEX games_group ON games(group_id);
+                     ALTER TABLE platforms DROP COLUMN release_year;
+                     ALTER TABLE games DROP COLUMN server_file;
                      PRAGMA user_version = 14;",
                 )
                 .unwrap();
@@ -2158,6 +2375,8 @@ mod tests {
                      CREATE TABLE in_game_save_sync (rom_id INTEGER PRIMARY KEY,
                        md5 TEXT NOT NULL, synced_at INTEGER NOT NULL);
                      INSERT INTO in_game_save_sync VALUES (5, 'abc', 100);
+                     ALTER TABLE platforms DROP COLUMN release_year;
+                     ALTER TABLE games DROP COLUMN server_file;
                      PRAGMA user_version = 15;",
                 )
                 .unwrap();
@@ -2176,7 +2395,12 @@ mod tests {
         {
             let s = Store::open(&path).unwrap();
             s.set_file_choices(5, &[]);
-            s.conn.execute_batch("PRAGMA user_version = 16;").unwrap();
+            s.conn
+                .execute_batch(
+                    "ALTER TABLE platforms DROP COLUMN release_year;
+                     ALTER TABLE games DROP COLUMN server_file; PRAGMA user_version = 16;",
+                )
+                .unwrap();
         }
         assert!(!Store::open(&path).unwrap().knows_file_choices(5));
     }
@@ -2272,7 +2496,11 @@ mod tests {
         {
             let s = Store::open(&path).unwrap();
             s.conn
-                .execute_batch("DROP TABLE channel_sync; PRAGMA user_version = 18;")
+                .execute_batch(
+                    "DROP TABLE channel_sync; ALTER TABLE platforms DROP COLUMN release_year;
+                     ALTER TABLE games DROP COLUMN server_file;
+                     PRAGMA user_version = 18;",
+                )
                 .unwrap();
         }
         let mut s = Store::open(&path).unwrap();
@@ -2697,6 +2925,8 @@ mod tests {
                      ALTER TABLE games DROP COLUMN added_at; ALTER TABLE games DROP COLUMN last_played;
                      ALTER TABLE platforms DROP COLUMN category;
                      ALTER TABLE platforms DROP COLUMN aliases;
+                     ALTER TABLE platforms DROP COLUMN release_year;
+                     ALTER TABLE games DROP COLUMN server_file;
                      ALTER TABLE games DROP COLUMN now_playing; ALTER TABLE games DROP COLUMN backlogged;
                      ALTER TABLE games DROP COLUMN progress;
                      DROP INDEX games_card; ALTER TABLE games DROP COLUMN card;

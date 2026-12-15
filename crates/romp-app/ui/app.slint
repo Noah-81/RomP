@@ -20,10 +20,11 @@ export struct LookConsole { slug: string, name: string, settings: [LookSetting] 
 export struct KeyHint { keys: string, action: string }
 export struct PadKey { text: string, shape: string }
 export struct PadHint { keys: [PadKey], action: string }
-export struct RemapRow { name: string, binding: string, waiting: bool }
+export struct RemapRow { name: string, binding: string, waiting: bool, photo-x: int, photo-y: int, hit-size: int, shoulder: bool }
 export struct GameCard { id: int, title: string, platform: string, cover: image, has-cover: bool, downloaded: bool, in-library: bool, focused: bool, favorite: bool, versions: int, aspect: float }
 export struct GameRow { cards: [GameCard], shelf: float }
 export struct Fact { label: string, value: string }
+export struct SteamRow { title: string, description: string, rarity: string, hidden: bool, icon: image }
 export struct Shot { image: image, loaded: bool }
 
 /// A controller button in a hint: its printed label, or a PlayStation symbol.
@@ -103,6 +104,24 @@ component IconButton inherits Rectangle {
     keys := KeyActivator { enabled: root.enabled; activate => { root.clicked(); } }
     if keys.has-focus: FocusRing { border-radius: root.border-radius; }
     if root.tooltip != "": Tooltip { text: @markdown("\{root.tooltip}"); }
+}
+
+// A persistent choice in the library toolbar. The outline also marks selection at rest.
+component ToolbarChoice inherits IconButton {
+    in property <bool> selected;
+    accessible-checkable: true;
+    accessible-checked: root.selected;
+    border-width: root.selected ? 1px : 0px;
+    border-color: Theme.accent-text;
+}
+
+component ToolbarDivider inherits Rectangle {
+    width: 9px;
+    Rectangle {
+        width: 1px;
+        height: 20px;
+        background: Theme.border;
+    }
 }
 
 // The inbox button, with how many notifications are unread.
@@ -1032,6 +1051,8 @@ component Library inherits Rectangle {
     in property <bool> offline;
     in-out property <int> sort-index;
     callback sort-changed(int);
+    in-out property <int> players-index;
+    callback players-changed(int);
     callback downloaded-only-toggled(bool);
     in property <int> focus-row: -1;
     in-out property <length> scroll-y <=> games.content-y;
@@ -1308,6 +1329,7 @@ component Library inherits Rectangle {
                     padding-bottom: 8px;
                     spacing: 12px;
                     Row {
+                        flex-wrap: wrap;
                         vertical-stretch: 0;
                         spacing: 12px;
                         VerticalLayout {
@@ -1374,8 +1396,12 @@ component Library inherits Rectangle {
                                 if pair-keys.has-focus: FocusRing { border-radius: parent.border-radius; }
                             }
                         }
-                        VerticalLayout {
-                            alignment: center;
+                        Row {
+                            horizontal-stretch: 1;
+                            alignment: end;
+                            cross-axis-alignment: center;
+                            flex-wrap: wrap;
+                            spacing: 12px;
                             // Esc clears the search, then a second Esc clears every filter.
                             FocusScope {
                                 width: 240px;
@@ -1414,34 +1440,56 @@ component Library inherits Rectangle {
                                     }
                                 }
                             }
-                        }
-                        VerticalLayout {
-                            alignment: center;
-                            ComboBox {
-                                width: 180px;
-                                model: [@tr("Name"), @tr("Date added"), @tr("Last played")];
-                                current-index <=> root.sort-index;
-                                enabled: root.selected-key != "recent";
-                                selected => { root.sort-changed(self.current-index); }
+                            Row {
+                                spacing: 2px;
+                                for choice[i] in [
+                                    { icon: @image-url("icons/gamepad.svg"), tip: @tr("Show games for any number of players") },
+                                    { icon: @image-url("icons/players-two.svg"), tip: @tr("Show games for at least 2 players") },
+                                    { icon: @image-url("icons/players-four.svg"), tip: @tr("Show games for at least 4 players") },
+                                ]: ToolbarChoice {
+                                    icon: choice.icon;
+                                    tooltip: choice.tip;
+                                    selected: root.players-index == i;
+                                    clicked => {
+                                        root.players-index = i;
+                                        root.players-changed(i);
+                                    }
+                                }
+                                ToolbarDivider {}
+                                for choice[i] in [
+                                    { icon: @image-url("icons/sort-name.svg"), tip: @tr("Sort by name (A–Z)") },
+                                    { icon: @image-url("icons/date-added.svg"), tip: @tr("Sort by date added (newest first)") },
+                                    { icon: @image-url("icons/recent.svg"), tip: @tr("Sort by last played (most recent first)") },
+                                ]: ToolbarChoice {
+                                    icon: choice.icon;
+                                    enabled: root.selected-key != "recent";
+                                    tooltip: self.enabled ? choice.tip : @tr("Recently played games are always sorted by last played");
+                                    selected: self.enabled ? root.sort-index == i : i == 2;
+                                    clicked => {
+                                        if self.enabled {
+                                            root.sort-index = i;
+                                            root.sort-changed(i);
+                                        }
+                                    }
+                                }
+                                ToolbarDivider {}
+                                ToolbarChoice {
+                                    icon: @image-url("icons/downloaded.svg");
+                                    selected: root.downloaded-only;
+                                    enabled: !root.offline;
+                                    tooltip: root.offline ? @tr("Only downloaded games are available offline")
+                                        : root.downloaded-only ? @tr("Show all games") : @tr("Show only downloaded games");
+                                    clicked => {
+                                        if self.enabled { root.downloaded-only-toggled(!root.downloaded-only); }
+                                    }
+                                }
                             }
-                        }
-                        Switch {
-                            text: @tr("Downloaded");
-                            checked <=> root.downloaded-only;
-                            enabled: !root.offline;
-                            toggled => { root.downloaded-only-toggled(self.checked); }
-                        }
-                        VerticalLayout {
-                            alignment: center;
                             IconButton {
                                 icon: @image-url("icons/dice.svg");
                                 tooltip: @tr("Surprise me: open a random game from this list");
                                 enabled: root.rows.length > 0;
                                 clicked => { root.surprise-me(); }
                             }
-                        }
-                        VerticalLayout {
-                            alignment: center;
                             if root.syncing: Spinner { indeterminate: true; width: 20px; height: 20px; }
                             if !root.syncing: IconButton { icon: @image-url("icons/refresh.svg"); tooltip: @tr("Refresh library"); clicked => { root.refresh(); } }
                         }
@@ -1746,6 +1794,15 @@ component GamePage inherits FocusScope {
     callback play-slot(int);
     callback delete-slot(int);
     callback use-other-save();
+    in property <[string]> playthroughs;
+    in property <int> playthrough-index;
+    in property <bool> can-create-playthrough;
+    callback choose-playthrough(int);
+    callback create-playthrough(string);
+    in property <[string]> patches;
+    in property <int> patch-index;
+    callback choose-patch(int);
+    in property <[SteamRow]> steam-achievements;
     in property <[HistoryEntry]> history;
     in property <string> history-note;
     callback restore-snapshot(int);
@@ -2172,6 +2229,37 @@ component GamePage inherits FocusScope {
                         }
                     }
                 }
+                if root.patches.length > 0: VerticalLayout {
+                    spacing: 6px;
+                    SectionTitle { text: @tr("Translation patches and hacks"); }
+                    ComboBox {
+                        max-width: 360px;
+                        model: root.patches;
+                        enabled: !root.busy;
+                        current-index: root.patch-index;
+                        selected => { root.choose-patch(self.current-index); }
+                    }
+                }
+                if root.playthroughs.length > 0: VerticalLayout {
+                    spacing: 6px;
+                    SectionTitle { text: @tr("Playthrough"); }
+                    ComboBox {
+                        max-width: 360px;
+                        model: root.playthroughs;
+                        current-index: root.playthrough-index;
+                        enabled: !root.busy;
+                        selected => { root.choose-playthrough(self.current-index); }
+                    }
+                    if root.can-create-playthrough: Row {
+                        spacing: 6px;
+                        new-name := LineEdit { max-width: 240px; placeholder-text: @tr("New playthrough name"); }
+                        Button {
+                            text: @tr("Create");
+                            enabled: !root.busy && new-name.text != "";
+                            clicked => { root.create-playthrough(new-name.text); new-name.text = ""; }
+                        }
+                    }
+                }
                 if root.history.length > 0 || root.history-note != "": VerticalLayout {
                     spacing: 6px;
                     alignment: start;
@@ -2191,6 +2279,29 @@ component GamePage inherits FocusScope {
                             restore => { root.restore-snapshot(entry.id); }
                             pin(pinned) => { root.pin-snapshot(entry.id, pinned); }
                         }
+                    }
+                }
+                if root.steam-achievements.length > 0: VerticalLayout {
+                    spacing: 6px;
+                    SectionTitle { text: @tr("Steam achievements"); }
+                    for achievement in root.steam-achievements: steam-row := HorizontalLayout {
+                        property <bool> revealed: false;
+                        spacing: 8px;
+                        if !achievement.hidden || steam-row.revealed: Image {
+                            width: 40px;
+                            height: 40px;
+                            source: achievement.icon;
+                            image-fit: contain;
+                        }
+                        if achievement.hidden && !steam-row.revealed: Button {
+                            text: @tr("Reveal hidden achievement");
+                            clicked => { steam-row.revealed = true; }
+                        }
+                        if !achievement.hidden || steam-row.revealed: VerticalLayout {
+                            Text { text: achievement.title; color: Theme.text-strong; wrap: word-wrap; }
+                            Text { text: achievement.description; color: Theme.text-muted; wrap: word-wrap; }
+                        }
+                        Text { text: achievement.rarity; color: Theme.text-muted; }
                     }
                 }
                 if root.achievements.length > 0: VerticalLayout {
@@ -2407,6 +2518,7 @@ component SettingsPage inherits FocusScope {
     in-out property <bool> pause-unfocused;
     in-out property <bool> resume;
     in-out property <bool> fullscreen;
+    in-out property <bool> keep-unpacked-discs;
     in-out property <bool> check-updates;
     in-out property <bool> accept-installs;
     in-out property <float> volume;
@@ -2415,6 +2527,7 @@ component SettingsPage inherits FocusScope {
     in property <[string]> languages;
     in-out property <int> language;
     in-out property <int> appearance;
+    in-out property <int> console-order;
     callback prefs-changed();
     in-out property <bool> nintendo-labels;
     in-out property <bool> stick-dpad;
@@ -2430,6 +2543,15 @@ component SettingsPage inherits FocusScope {
     callback set-library-folder(string);
     callback choose-library-folder();
     callback clear-library-folder();
+    in property <string> pico8-program;
+    in property <string> pico8-note;
+    in property <bool> pico8-set;
+    in property <bool> pico8-usable;
+    in property <int> pico8-plays;
+    callback pico8-emulator-changed(int);
+    callback set-pico8-program(string);
+    callback choose-pico8-program();
+    callback clear-pico8-program();
     callback show-folder();
     callback section-changed(int);
 
@@ -2501,6 +2623,12 @@ component SettingsPage inherits FocusScope {
                             }
                             SettingRow {
                                 divider: true;
+                                label: @tr("Keep unpacked discs");
+                                detail: @tr("Disc games kept in a zip or .7z start faster after the first time. An unpacked disc takes as much room as the disc itself.");
+                                Switch { checked <=> root.keep-unpacked-discs; toggled => { root.prefs-changed(); } }
+                            }
+                            SettingRow {
+                                divider: true;
                                 label: @tr("Game volume");
                                 detail: round(root.volume) + "%";
                                 Slider {
@@ -2552,6 +2680,17 @@ component SettingsPage inherits FocusScope {
                                     width: 160px;
                                     model: [@tr("System"), @tr("Light"), @tr("Dark")];
                                     current-index <=> root.appearance;
+                                    selected => { root.prefs-changed(); }
+                                }
+                            }
+                            SettingRow {
+                                divider: true;
+                                label: @tr("Console order");
+                                detail: @tr("The order of consoles in the sidebar. Release years come from RomM 5.5 or newer; a console with no year comes last.");
+                                ComboBox {
+                                    width: 160px;
+                                    model: [@tr("By name"), @tr("Oldest first"), @tr("Newest first")];
+                                    current-index <=> root.console-order;
                                     selected => { root.prefs-changed(); }
                                 }
                             }
@@ -2774,6 +2913,43 @@ component SettingsPage inherits FocusScope {
                             text: @tr("None of the emulators on this computer has settings yet.");
                             color: Theme.text-muted;
                         }
+                        Rectangle { height: 8px; }
+                        Text { horizontal-alignment: Locale.start; text: @tr("PICO-8"); font-size: Theme.font-body-large; font-weight: 700; }
+                        Panel {
+                            SettingRow {
+                                label: @tr("Emulator");
+                                detail: root.pico8-usable ? @tr("PICO-8 opens in a window of its own. Leave it with Ctrl+Q, or Alt+F4 on Windows.") : @tr("To play in PICO-8 itself, say where your copy is below.");
+                                ComboBox {
+                                    width: 150px;
+                                    enabled: root.pico8-usable;
+                                    model: ["FAKE-08", "PICO-8"];
+                                    current-index: root.pico8-plays;
+                                    selected => { root.pico8-emulator-changed(self.current-index); }
+                                }
+                            }
+                        }
+                        WrappedText {
+                            text: @tr("Where your own copy of PICO-8 is, if you have bought one. RomP looks in the usual place for it. In PICO-8, RomP's looks, menu and save sync don't reach the game, and what it saves is kept apart from FAKE-08's.");
+                            font-size: Theme.font-small;
+                            text-color: Theme.text-muted;
+                        }
+                        Row {
+                            spacing: 10px;
+                            // Typed as well as chosen: not every Linux desktop has a file dialog.
+                            LineEdit {
+                                horizontal-stretch: 1;
+                                text: root.pico8-program;
+                                placeholder-text: @tr("Not found");
+                                accessible-label: @tr("Where PICO-8 is");
+                                accepted(text) => { root.set-pico8-program(text); }
+                                // Typing ends the binding above, so a program chosen or cleared is put back by hand.
+                                changed shown => { self.text = self.shown; }
+                                property <string> shown: root.pico8-program;
+                            }
+                            Button { text: @tr("Choose program…"); clicked => { root.choose-pico8-program(); } }
+                            Button { text: @tr("Clear"); enabled: root.pico8-set; clicked => { root.clear-pico8-program(); } }
+                        }
+                        if root.pico8-note != "": WrappedText { text: root.pico8-note; font-size: Theme.font-small; text-color: Theme.warning; }
                     }
                     if root.section == 5: VerticalLayout {
                         spacing: 16px;
@@ -2932,6 +3108,18 @@ component RemapDialog inherits Rectangle {
     in property <[string]> consoles;
     in property <int> console;
     in property <string> console-name;
+    in property <string> photo-console;
+    in property <image> photo-image;
+    in property <bool> extra-controls;
+    property <bool> prefer-list;
+    property <bool> showing-photo: root.photo-console != "" && !root.prefer-list;
+    property <int> last-picked: -1;
+    function pick-photo(index: int) {
+        root.last-picked = index;
+        root.pick(index);
+        remap-keys.focus();
+    }
+    changed photo-console => { root.last-picked = -1; }
     callback labels-chosen(int);
     callback console-chosen(int);
     callback console-search(string);
@@ -2942,7 +3130,7 @@ component RemapDialog inherits Rectangle {
     background: Theme.scrim;
     TouchArea { }
     Rectangle {
-        width: 600px;
+        width: min(600px, parent.width - 24px);
         height: min(parent.height - 64px, remap-box.preferred-height);
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
@@ -3008,7 +3196,100 @@ component RemapDialog inherits Rectangle {
                         }
                     }
                 }
-                ScrollView {
+                if root.showing-photo: VerticalLayout {
+                    spacing: 8px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        stage := Rectangle {
+                            vertical-stretch: 1;
+                            min-height: 100px;
+                            preferred-height: root.photo-console == "nes" ? 244px : 302px;
+                            background: white;
+                            border-radius: Theme.radius-large;
+                            clip: true;
+                            photo := Image {
+                                width: min(parent.width - 16px, (parent.height - 8px) * self.source.width / self.source.height);
+                                height: self.width * self.source.height / self.source.width;
+                                x: (parent.width - self.width) / 2;
+                                y: (parent.height - self.height) / 2;
+                                source: root.photo-image;
+                                for row[i] in root.rows: Rectangle {
+                                    visible: row.photo-x >= 0;
+                                    width: row.shoulder ? photo.width * 0.075 : self.height;
+                                    height: photo.width * row.hit-size / 960;
+                                    x: photo.width * row.photo-x / 960 - self.width / 2;
+                                    y: photo.width * row.photo-y / 960 - self.height / 2;
+                                    border-radius: self.height / 2;
+                                    property <bool> highlighted: row.waiting || touch.has-hover || keys.has-focus;
+                                    border-width: self.highlighted ? 2px : 0px;
+                                    border-color: Theme.accent;
+                                    background: row.waiting ? Theme.accent-soft-strong
+                                        : self.highlighted ? Theme.accent-soft : transparent;
+                                    accessible-role: button;
+                                    accessible-label: @tr("{} bound to {}", row.name, row.binding);
+                                    accessible-action-default => { root.pick-photo(i); }
+                                    if row.shoulder: Rectangle {
+                                        width: 22px;
+                                        height: 15px;
+                                        x: (parent.width - self.width) / 2;
+                                        y: 0px;
+                                        border-radius: 4px;
+                                        border-width: 1px;
+                                        border-color: #b6bcc6;
+                                        background: #f7f8fa;
+                                        Text {
+                                            text: row.name;
+                                            color: #38404c;
+                                            font-size: Theme.font-caption;
+                                            font-weight: 600;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                    touch := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.pick-photo(i); }
+                                    }
+                                    keys := KeyActivator { activate => { root.pick-photo(i); } }
+                                    Tooltip { text: @markdown("\{row.name} · \{row.binding}"); }
+                                }
+                            }
+                            Rectangle {
+                                border-radius: stage.border-radius;
+                                border-width: 1px;
+                                border-color: Theme.border-subtle;
+                                background: @linear-gradient(150deg, #64799a06, #64799a14);
+                            }
+                        }
+                        if root.extra-controls: ScrollView {
+                            width: min(158px, root.width * 0.26);
+                            min-height: 0px;
+                            content-width: self.visible-width;
+                            content-height: extra-buttons.preferred-height;
+                            extra-buttons := VerticalLayout {
+                                width: parent.width;
+                                for row[i] in root.rows: Rectangle {
+                                    height: row.photo-x < 0 ? 40px : 0px;
+                                    if row.photo-x < 0: Button {
+                                        height: 36px;
+                                        width: parent.width;
+                                        text: row.waiting ? @tr("Press…") : row.name;
+                                        clicked => { root.pick-photo(i); }
+                                        Tooltip { text: @markdown("\{row.name} · \{row.binding}"); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Text {
+                        horizontal-alignment: center;
+                        color: Theme.text-secondary;
+                        text: root.last-picked >= 0 && root.last-picked < root.rows.length
+                            ? root.rows[root.last-picked].name + "  ·  " + (root.rows[root.last-picked].waiting ? @tr("Press…") : root.rows[root.last-picked].binding)
+                            : @tr("Choose a button on the controller");
+                    }
+                }
+                if !root.showing-photo: ScrollView {
                     vertical-stretch: 1;
                     min-height: 200px;
                     preferred-height: remap-list.preferred-height;
@@ -3033,6 +3314,11 @@ component RemapDialog inherits Rectangle {
                 }
                 Row {
                     spacing: 10px;
+                    if root.photo-console != "": Button {
+                        text: root.showing-photo ? @tr("Show list") : @tr("Show controller");
+                        enabled: !root.waiting;
+                        clicked => { root.prefer-list = !root.prefer-list; }
+                    }
                     Button { text: @tr("Reset to default"); clicked => { root.reset(); } }
                     Rectangle { horizontal-stretch: 1; }
                     Button { text: @tr("Done"); primary: true; clicked => { root.close(); } }
@@ -3507,6 +3793,15 @@ export component AppWindow inherits Window {
     callback clear-images();
     in property <string> settings-library-folder;
     in property <string> settings-library-note;
+    in property <string> settings-pico8-program;
+    in property <string> settings-pico8-note;
+    in property <bool> settings-pico8-set;
+    in property <bool> settings-pico8-usable;
+    in property <int> settings-pico8-plays;
+    callback pico8-emulator-changed(int);
+    callback set-pico8-program(string);
+    callback choose-pico8-program();
+    callback clear-pico8-program();
     callback set-library-folder(string);
     callback choose-library-folder();
     callback clear-library-folder();
@@ -3518,6 +3813,7 @@ export component AppWindow inherits Window {
     in-out property <bool> pref-pause-unfocused;
     in-out property <bool> pref-resume;
     in-out property <bool> pref-fullscreen;
+    in-out property <bool> pref-keep-unpacked-discs;
     in-out property <bool> pref-check-updates;
     in-out property <bool> pref-accept-installs;
     in-out property <float> pref-volume;
@@ -3530,6 +3826,7 @@ export component AppWindow inherits Window {
     in property <[string]> pref-languages;
     in-out property <int> pref-language;
     in-out property <int> pref-appearance;
+    in-out property <int> pref-console-order;
     callback prefs-changed();
     in-out property <bool> pref-nintendo-labels;
     in-out property <bool> pref-stick-dpad;
@@ -3546,6 +3843,9 @@ export component AppWindow inherits Window {
     in property <[string]> remap-consoles;
     in property <int> remap-console;
     in property <string> remap-console-name;
+    in property <string> remap-photo-console;
+    in property <image> remap-photo-image;
+    in property <bool> remap-extra-controls;
     callback remap-labels-chosen(int);
     callback remap-console-chosen(int);
     callback remap-console-search(string);
@@ -3584,6 +3884,15 @@ export component AppWindow inherits Window {
     in property <string> game-stats;
     in property <[SlotCard]> game-save-slots;
     in property <bool> game-slots-hardcore;
+    in property <[string]> game-playthroughs;
+    in property <int> game-playthrough-index;
+    in property <bool> can-create-playthrough;
+    callback choose-playthrough(int);
+    callback create-playthrough(string);
+    in property <[string]> game-patches;
+    in property <int> game-patch-index;
+    callback choose-patch(int);
+    in property <[SteamRow]> game-steam-achievements;
     in property <[HistoryEntry]> game-history;
     in property <string> game-history-note;
     callback restore-snapshot(int);
@@ -3697,6 +4006,8 @@ export component AppWindow inherits Window {
     in property <bool> offline;
     in-out property <int> sort-index;
     callback sort-changed(int);
+    in-out property <int> players-index;
+    callback players-changed(int);
     callback downloaded-only-toggled(bool);
 
     MenuBar {
@@ -3836,6 +4147,8 @@ export component AppWindow inherits Window {
         downloaded-only <=> root.downloaded-only;
         offline: root.offline;
         downloaded-only-toggled(on) => { root.downloaded-only-toggled(on); }
+        players-index <=> root.players-index;
+        players-changed(i) => { root.players-changed(i); }
         sort-index <=> root.sort-index;
         sort-changed(i) => { root.sort-changed(i); }
         open-settings => { root.open-settings(); }
@@ -3867,6 +4180,15 @@ export component AppWindow inherits Window {
             slots-hardcore: root.game-slots-hardcore;
             play-slot(slot) => { root.play-slot(slot); }
             delete-slot(slot) => { root.delete-slot(slot); }
+            playthroughs: root.game-playthroughs;
+            playthrough-index: root.game-playthrough-index;
+            can-create-playthrough: root.can-create-playthrough;
+            choose-playthrough(i) => { root.choose-playthrough(i); }
+            create-playthrough(name) => { root.create-playthrough(name); }
+            patches: root.game-patches;
+            patch-index: root.game-patch-index;
+            choose-patch(i) => { root.choose-patch(i); }
+            steam-achievements: root.game-steam-achievements;
             history: root.game-history;
             history-note: root.game-history-note;
             restore-snapshot(id) => { root.restore-snapshot(id); }
@@ -3956,6 +4278,7 @@ export component AppWindow inherits Window {
             pause-unfocused <=> root.pref-pause-unfocused;
             resume <=> root.pref-resume;
             fullscreen <=> root.pref-fullscreen;
+            keep-unpacked-discs <=> root.pref-keep-unpacked-discs;
             check-updates <=> root.pref-check-updates;
             accept-installs <=> root.pref-accept-installs;
             volume <=> root.pref-volume;
@@ -3964,6 +4287,7 @@ export component AppWindow inherits Window {
             languages: root.pref-languages;
             language <=> root.pref-language;
             appearance <=> root.pref-appearance;
+            console-order <=> root.pref-console-order;
             prefs-changed => { root.prefs-changed(); }
             nintendo-labels <=> root.pref-nintendo-labels;
             stick-dpad <=> root.pref-stick-dpad;
@@ -3979,6 +4303,15 @@ export component AppWindow inherits Window {
             set-library-folder(folder) => { root.set-library-folder(folder); }
             choose-library-folder => { root.choose-library-folder(); }
             clear-library-folder => { root.clear-library-folder(); }
+            pico8-program: root.settings-pico8-program;
+            pico8-note: root.settings-pico8-note;
+            pico8-set: root.settings-pico8-set;
+            pico8-usable: root.settings-pico8-usable;
+            pico8-plays: root.settings-pico8-plays;
+            pico8-emulator-changed(index) => { root.pico8-emulator-changed(index); }
+            set-pico8-program(program) => { root.set-pico8-program(program); }
+            choose-pico8-program => { root.choose-pico8-program(); }
+            clear-pico8-program => { root.clear-pico8-program(); }
             show-folder => { root.show-folder(); }
             section-changed(i) => { root.settings-section-changed(i); }
         }
@@ -3995,6 +4328,9 @@ export component AppWindow inherits Window {
         consoles: root.remap-consoles;
         console: root.remap-console;
         console-name: root.remap-console-name;
+        photo-console: root.remap-photo-console;
+        photo-image: root.remap-photo-image;
+        extra-controls: root.remap-extra-controls;
         labels-chosen(i) => { root.remap-labels-chosen(i); }
         console-chosen(i) => { root.remap-console-chosen(i); }
         console-search(q) => { root.remap-console-search(q); }

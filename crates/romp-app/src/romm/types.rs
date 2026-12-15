@@ -4,12 +4,20 @@ use serde::{Deserialize, Serialize};
 pub struct Heartbeat {
     #[serde(rename = "SYSTEM")]
     pub system: SystemInfo,
+    #[serde(rename = "ROM_PATCHER", default)]
+    pub rom_patcher: Option<RomPatcher>,
     /// From RomM 5.4: whether games can be sent to devices.
     #[serde(rename = "DEVICE_INSTALL", default)]
     pub device_install: Option<DeviceInstall>,
     /// From RomM 5.5, which converts saves between emulators.
     #[serde(rename = "SAVE_SYNC", default)]
     pub save_sync: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct RomPatcher {
+    #[serde(rename = "SUPPORTED_EXTENSIONS", default)]
+    pub supported_extensions: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
@@ -128,6 +136,9 @@ pub struct Platform {
     pub abbreviation: String,
     #[serde(default)]
     pub alternative_names: Vec<String>,
+    /// From RomM 5.5.
+    #[serde(default)]
+    pub first_release_year: Option<i32>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -198,8 +209,40 @@ pub struct Rom {
     pub rom_user: Option<RomUser>,
     #[serde(default)]
     pub sibling_roms: Vec<SiblingRom>,
+    #[serde(default)]
+    pub is_physical: bool,
+    #[serde(default)]
+    pub missing_from_fs: bool,
     #[serde(flatten)]
     pub match_ids: MatchIds,
+}
+
+/// Whether RomM holds a file for a game: one added as a physical copy never had one, and
+/// one whose file left the server's disk stays listed until RomM is asked to clean up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ServerFile {
+    #[default]
+    Present,
+    Physical,
+    Missing,
+}
+
+impl ServerFile {
+    pub fn code(self) -> i64 {
+        match self {
+            Self::Present => 0,
+            Self::Physical => 1,
+            Self::Missing => 2,
+        }
+    }
+
+    pub fn from_code(code: i64) -> Self {
+        match code {
+            1 => Self::Physical,
+            2 => Self::Missing,
+            _ => Self::Present,
+        }
+    }
 }
 
 /// The ids metadata providers know a ROM's game by, which RomM groups versions with.
@@ -309,6 +352,16 @@ pub struct PlayStatus {
 }
 
 impl Rom {
+    pub fn server_file(&self) -> ServerFile {
+        if self.is_physical {
+            ServerFile::Physical
+        } else if self.missing_from_fs {
+            ServerFile::Missing
+        } else {
+            ServerFile::Present
+        }
+    }
+
     pub fn added_at(&self) -> Option<i64> {
         crate::sync::parse_iso(self.created_at.as_deref()?)
     }
@@ -350,6 +403,8 @@ pub struct RomFile {
     pub file_path: String,
     pub file_size_bytes: i64,
     pub sha1_hash: Option<String>,
+    #[serde(default)]
+    pub missing_from_fs: bool,
     /// What RomM filed the file as inside a game's folder: "hack", "manual", "patch"…
     #[serde(default)]
     pub category: Option<String>,
@@ -369,9 +424,41 @@ pub struct RomDetail {
     pub ra_id: Option<i64>,
     #[serde(default)]
     pub merged_ra_metadata: Option<RaMetadata>,
+    #[serde(default)]
+    pub steam_metadata: Option<SteamMetadata>,
     /// The file RomM keys this game's channels to, which is not always the first.
     #[serde(default)]
     pub channel_file_id: Option<i64>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct SteamMetadata {
+    #[serde(default, deserialize_with = "steam_achievements")]
+    pub achievements: Vec<SteamAchievement>,
+}
+
+// Older servers and manually supplied Steam metadata may store only a total here.
+fn steam_achievements<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Vec<SteamAchievement>, D::Error> {
+    let value = serde_json::Value::deserialize(d)?;
+    Ok(match value {
+        serde_json::Value::Array(items) => items
+            .into_iter()
+            .filter_map(|item| serde_json::from_value(item).ok())
+            .collect(),
+        _ => Vec::new(),
+    })
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct SteamAchievement {
+    pub title: String,
+    pub description: Option<String>,
+    #[serde(default)]
+    pub hidden: bool,
+    pub global_percent: Option<f64>,
+    pub icon_path: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -460,6 +547,8 @@ pub(crate) fn rom(id: i64, platform_id: i64, name: &str, updated_at: &str) -> Ro
         created_at: None,
         rom_user: None,
         sibling_roms: Vec::new(),
+        is_physical: false,
+        missing_from_fs: false,
         match_ids: MatchIds::default(),
     }
 }
@@ -467,6 +556,27 @@ pub(crate) fn rom(id: i64, platform_id: i64, name: &str, updated_at: &str) -> Ro
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn old_steam_totals_and_partial_metadata_do_not_hide_the_game() {
+        let mut rom = serde_json::json!({"id": 1, "platform_slug": "nes", "fs_name": "A", "fs_path":"roms/nes", "has_multiple_files":false,"files":[]});
+        for data in [
+            serde_json::Value::Null,
+            serde_json::json!({"achievements":{"total":3}}),
+        ] {
+            rom["steam_metadata"] = data;
+            let detail: RomDetail = serde_json::from_value(rom.clone()).unwrap();
+            assert!(detail
+                .steam_metadata
+                .is_none_or(|m| m.achievements.is_empty()));
+        }
+        rom["steam_metadata"] = serde_json::json!({"achievements":[{}, {"title":"Secret", "hidden": true, "global_percent":1.5}]});
+        let detail: RomDetail = serde_json::from_value(rom).unwrap();
+        let items = detail.steam_metadata.unwrap().achievements;
+        assert_eq!(items.len(), 1);
+        assert!(items[0].hidden);
+        assert_eq!(items[0].global_percent, Some(1.5));
+    }
 
     #[test]
     fn rom_detail_reads_the_channel_file() {

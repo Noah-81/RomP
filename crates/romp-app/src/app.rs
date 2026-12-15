@@ -7,7 +7,9 @@ mod installs;
 mod navigation;
 mod notifications;
 mod nuzlocke;
+mod patches;
 mod play_status;
+mod playthroughs;
 mod save_sync;
 mod screenshots;
 mod settings;
@@ -152,6 +154,7 @@ struct Controller {
     install_starting: Cell<bool>,
     dosbox_firmware_checked: Cell<bool>,
     choosing_library_folder: Cell<bool>,
+    choosing_pico8: Cell<bool>,
     downloaded_choice: Cell<bool>,
     icon_requests: RefCell<HashSet<String>>,
     running: RefCell<Option<crate::play::RunningGame>>,
@@ -298,6 +301,7 @@ pub fn run() -> anyhow::Result<Option<std::path::PathBuf>> {
         install_starting: Cell::new(false),
         dosbox_firmware_checked: Cell::new(false),
         choosing_library_folder: Cell::new(false),
+        choosing_pico8: Cell::new(false),
         downloaded_choice: Cell::new(false),
         icon_requests: RefCell::default(),
         running: RefCell::new(None),
@@ -451,6 +455,15 @@ impl Controller {
         });
         ui.on_choose_library_folder(|| with_controller(|c| c.choose_library_folder()));
         ui.on_clear_library_folder(|| with_controller(|c| c.set_library_folder(None)));
+        ui.on_set_pico8_program(|program| {
+            let program = program.trim().to_string();
+            with_controller(move |c| {
+                c.set_pico8_program((!program.is_empty()).then(|| Path::new(&program)));
+            });
+        });
+        ui.on_choose_pico8_program(|| with_controller(|c| c.choose_pico8_program()));
+        ui.on_clear_pico8_program(|| with_controller(|c| c.set_pico8_program(None)));
+        ui.on_pico8_emulator_changed(|index| with_controller(|c| c.set_plays_in_pico8(index == 1)));
         ui.on_prefs_changed(|| with_controller(|c| c.prefs_changed()));
         ui.on_controller_options_changed(|| with_controller(|c| c.controller_options_changed()));
         ui.on_customize(|device| with_controller(|c| c.customize(device.to_string())));
@@ -515,6 +528,19 @@ impl Controller {
             with_controller(|c| c.set_platform_filter(text.to_string()));
         });
         ui.on_sort_changed(|index| with_controller(|c| c.set_sort(SortOrder::from_index(index))));
+        ui.on_players_changed(|index| {
+            with_controller(|c| {
+                c.library.borrow_mut().filter.min_players = match index {
+                    1 => 2,
+                    2 => 4,
+                    _ => 0,
+                };
+                c.reload_games();
+                if let Some(ui) = c.ui() {
+                    ui.set_grid_scroll(0.0);
+                }
+            });
+        });
         ui.on_columns_changed(|n| with_controller(|c| c.set_columns(n)));
         ui.on_row_shown(|i| with_controller(|c| c.row_shown(i.max(0) as usize)));
         ui.on_refresh(|| with_controller(|c| c.sync()));
@@ -540,6 +566,9 @@ impl Controller {
         ui.on_play_slot(|slot| with_controller(|c| c.play_slot(slot)));
         ui.on_delete_slot(|slot| with_controller(|c| c.delete_slot(slot)));
         ui.on_use_other_save(|| with_controller(|c| c.use_other_save()));
+        ui.on_choose_playthrough(|index| with_controller(|c| c.choose_playthrough(index)));
+        ui.on_create_playthrough(|name| with_controller(|c| c.create_playthrough(name.trim())));
+        ui.on_choose_patch(|index| with_controller(|c| c.choose_patch(index)));
         ui.on_restore_snapshot(|id| with_controller(|c| c.ask_restore_snapshot(id)));
         ui.on_pin_snapshot(|id, pinned| with_controller(|c| c.pin_snapshot(id, pinned)));
         ui.on_downloaded_only_toggled(|on| with_controller(|c| c.set_downloaded_only(on)));
@@ -794,6 +823,7 @@ impl Controller {
         };
         if let Some(ui) = self.ui() {
             ui.set_sort_index(sort.index());
+            ui.set_players_index(0);
         }
         *self.selected.borrow_mut() = selected.clone();
         self.apply_download_filter();
