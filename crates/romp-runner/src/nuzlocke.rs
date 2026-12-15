@@ -161,7 +161,7 @@ impl Watch {
 
     /// Un watch Game Boy / Game Boy Color : le jeu est identifié depuis l'en-tête
     /// de la ROM et lu dans la WRAM via un profil `romp-pkmem`. Aucun profil
-    /// correspondant : None, pas d'erreur.
+    /// trouvé : None, pas d'erreur.
     pub fn new_gb(rom: &LoadedRom) -> Option<Self> {
         let (code, gb) = gb::Gb::new(rom)?;
         Some(Self::with_source(code, Source::Gb(gb)))
