@@ -24,6 +24,9 @@ const FRESH_FOR: i64 = 15;
 
 const SPRITES_URL: &str =
     "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/versions";
+/// Sprite par défaut de PokeAPI : un niveau au-dessus de `versions` (SPRITES_URL).
+const SPRITES_DEFAULT_URL: &str =
+    "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon";
 
 #[derive(Deserialize)]
 struct Panel {
@@ -91,6 +94,10 @@ struct Pokemon {
     pv: Option<i32>,
     pv_max: Option<i32>,
     mort: bool,
+    /// Posé par l'Atelier quand le sprite doit être l'image par défaut de PokeAPI
+    /// du numéro `national`, au lieu du dossier de jeu du panneau. Absent = false.
+    #[serde(default)]
+    sprite_defaut: bool,
 }
 
 /// The Soul Link route's answer: whether the run started, and which of my living Pokemon
@@ -230,7 +237,25 @@ fn record_send(ok: bool) {
 #[derive(Default)]
 struct SpriteCache {
     folder: String,
-    images: HashMap<u16, Option<SharedPixelBuffer<Rgba8Pixel>>>,
+    /// Clé (sprite par défaut PokeAPI, national) : la clé distingue les deux
+    /// sources pour ne pas mélanger l'image par défaut et celle du dossier de jeu.
+    images: HashMap<(bool, u16), Option<SharedPixelBuffer<Rgba8Pixel>>>,
+}
+
+/// URL du sprite d'un membre : image par défaut de PokeAPI quand l'Atelier a posé
+/// `sprite_defaut`, sinon le dossier de jeu du panneau. National 0 ou dossier de jeu
+/// invalide (hors sprite par défaut) : None, donc image de remplacement.
+fn sprite_url(folder: &str, defaut: bool, national: u16) -> Option<String> {
+    if national == 0 {
+        return None;
+    }
+    if defaut {
+        Some(format!("{SPRITES_DEFAULT_URL}/{national}.png"))
+    } else if valid_folder(folder) {
+        Some(format!("{SPRITES_URL}/{folder}/{national}.png"))
+    } else {
+        None
+    }
 }
 
 impl SpriteCache {
@@ -239,21 +264,16 @@ impl SpriteCache {
             self.folder = folder.to_owned();
             self.images.clear();
         }
-        if !valid_folder(folder) {
-            return;
-        }
         let mut missing: Vec<_> = team
             .iter()
-            .map(|pokemon| pokemon.national)
-            .filter(|id| !self.images.contains_key(id))
+            .map(|pokemon| (pokemon.sprite_defaut, pokemon.national))
+            .filter(|key| key.1 != 0 && !self.images.contains_key(key))
             .collect();
         missing.sort_unstable();
         missing.dedup();
-        let images = join_all(missing.into_iter().map(|id| async move {
-            (
-                id,
-                sprite(http, format!("{SPRITES_URL}/{folder}/{id}.png")).await,
-            )
+        let images = join_all(missing.into_iter().filter_map(|(defaut, id)| {
+            sprite_url(folder, defaut, id)
+                .map(|url| async move { ((defaut, id), sprite(http, url).await) })
         }))
         .await;
         self.images.extend(images);
@@ -506,6 +526,10 @@ fn team_body(team: &NuzlockeTeam) -> serde_json::Value {
     if team.hack {
         body["hack"] = serde_json::json!(true);
     }
+    // idem pour les espèces lues dans la ROM : absent quand le vecteur est vide.
+    if !team.especes.is_empty() {
+        body["especes"] = serde_json::json!(team.especes);
+    }
     body
 }
 
@@ -624,7 +648,11 @@ async fn show_panel(
                 .equipe
                 .into_iter()
                 .map(|pokemon| {
-                    let image = sprites.images.get(&pokemon.national).cloned().flatten();
+                    let image = sprites
+                        .images
+                        .get(&(pokemon.sprite_defaut, pokemon.national))
+                        .cloned()
+                        .flatten();
                     (pokemon, image)
                 })
                 .collect::<Vec<_>>(),
@@ -737,6 +765,7 @@ mod tests {
             code: "BPEE".into(),
             bytes: vec![1, 2, 3],
             hack: false,
+            especes: Vec::new(),
         };
         let body = team_body(&team);
         assert!(body.get("hack").is_none());
@@ -744,6 +773,78 @@ mod tests {
         let team = NuzlockeTeam { hack: true, ..team };
         let body = team_body(&team);
         assert_eq!(body["hack"], serde_json::json!(true));
+    }
+
+    #[test]
+    fn team_body_sends_especes_only_when_not_empty() {
+        use romp_proto::msg::EspeceRom;
+        let team = NuzlockeTeam {
+            code: "BPRE".into(),
+            bytes: vec![0; 100],
+            hack: false,
+            especes: Vec::new(),
+        };
+        // Vecteur vide : le champ reste absent, un ancien Atelier marche encore.
+        assert!(team_body(&team).get("especes").is_none());
+        let team = NuzlockeTeam {
+            especes: vec![
+                EspeceRom {
+                    national: 246,
+                    nom: "Embrylex".into(),
+                },
+                EspeceRom {
+                    national: 0,
+                    nom: String::new(),
+                },
+            ],
+            ..team
+        };
+        let body = team_body(&team);
+        assert_eq!(
+            body["especes"],
+            serde_json::json!([
+                {"national": 246, "nom": "Embrylex"},
+                {"national": 0, "nom": ""}
+            ])
+        );
+    }
+
+    #[test]
+    fn sprite_defaut_defaults_to_false_and_reads_true() {
+        // Champ absent (ancien Atelier) : false, le sprite vient du dossier de jeu.
+        let data = serde_json::json!({
+            "sprites": "generation-iii/emerald",
+            "equipe": [{"national": 246, "nom": "Embrylex", "surnom": "", "mort": false}]
+        });
+        let panel: Panel = serde_json::from_value(data.clone()).unwrap();
+        assert!(!panel.equipe[0].sprite_defaut);
+        let mut data = data;
+        data["equipe"][0]["sprite_defaut"] = serde_json::json!(true);
+        let panel: Panel = serde_json::from_value(data).unwrap();
+        assert!(panel.equipe[0].sprite_defaut);
+    }
+
+    #[test]
+    fn sprite_url_chooses_between_default_and_game_folder() {
+        // Sprite par défaut PokeAPI : un niveau au-dessus de `versions`.
+        assert_eq!(
+            sprite_url("generation-iii/emerald", true, 246),
+            Some(format!("{SPRITES_DEFAULT_URL}/246.png"))
+        );
+        // Dossier de jeu du panneau.
+        assert_eq!(
+            sprite_url("generation-iii/emerald", false, 246),
+            Some(format!("{SPRITES_URL}/generation-iii/emerald/246.png"))
+        );
+        // National 0 : pas de sprite, quelle que soit la source.
+        assert_eq!(sprite_url("generation-iii/emerald", true, 0), None);
+        assert_eq!(sprite_url("generation-iii/emerald", false, 0), None);
+        // Dossier invalide : pas de sprite de jeu, mais le sprite par défaut suffit.
+        assert_eq!(sprite_url("", false, 246), None);
+        assert_eq!(
+            sprite_url("", true, 246),
+            Some(format!("{SPRITES_DEFAULT_URL}/246.png"))
+        );
     }
 
     fn entry(pid: u32, partenaire: &str) -> SoulLinkEntry {

@@ -1,5 +1,7 @@
 use super::{half_word, word, EncounterKey, LoadedRom, POSITIONS};
-use romp_pkmem::gen3::{looks_clear_pk3, pk3_from_clear};
+use romp_pkmem::gen3::{internal_species, looks_clear_pk3, pk3_from_clear};
+use romp_pkmem::rominfo::RomSpecies;
+use romp_proto::msg::EspeceRom;
 use sha1::{Digest, Sha1};
 use std::borrow::Cow;
 use std::fs;
@@ -164,6 +166,10 @@ pub(super) struct Gba {
     /// True quand la dernière équipe émise provient de la conversion « fiche en clair »
     /// (clear_party, format CFRU : Kanto Reforged, Unbound).
     clear_team: bool,
+    /// Tables d'espèces extraites de la ROM, analysée UNE FOIS au démarrage quand
+    /// aucun layout vanilla n'a été reconnu par SHA-1 (`layout == None`) : permet de
+    /// donner à chaque membre son vrai nom et son vrai numéro, lus dans la ROM.
+    rom_species: Option<RomSpecies>,
 }
 
 #[derive(Default)]
@@ -312,6 +318,14 @@ impl Gba {
                 actual == hash
             })
             .map(|(layout, _)| layout);
+        // ROM hack (SHA-1 non reconnu) : les tables d'espèces de la ROM sont
+        // analysées une seule fois ici (~60 ms pour 32 Mo), jamais dans la boucle
+        // de lecture. Une ROM reconnue par SHA-1 n'est pas analysée.
+        let rom_species = if layout.is_none() {
+            romp_pkmem::rominfo::analyze(&bytes)
+        } else {
+            None
+        };
         Some((
             code.to_owned(),
             Self {
@@ -320,6 +334,7 @@ impl Gba {
                 fire_leaf: code.starts_with("BPR") || code.starts_with("BPG"),
                 found: None,
                 clear_team: false,
+                rom_species,
             },
         ))
     }
@@ -330,6 +345,51 @@ impl Gba {
     /// `preferred` ou par balayage) gardent hack = false et donc le mode Nuzlocke complet.
     pub fn is_hack(&self) -> bool {
         self.clear_team
+    }
+
+    /// Espèces de l'équipe lues dans les tables de la ROM analysée : une entrée par
+    /// fiche de 100 octets, dans le même ordre que les fiches. Vide quand la ROM est
+    /// reconnue par SHA-1 (`layout` connu) ou n'a pas pu être analysée : l'Atelier
+    /// garde alors son comportement habituel.
+    pub(super) fn especes_rom(&self, team: &[u8]) -> Vec<EspeceRom> {
+        if self.layout.is_some() {
+            return Vec::new();
+        }
+        let Some(sp) = &self.rom_species else {
+            return Vec::new();
+        };
+        team.as_chunks::<PK3_SIZE>()
+            .0
+            .iter()
+            .map(|record| {
+                // Fiche en clair (CFRU) : l'index interne est le u16 à +0x20. Les
+                // fiches en clair émises sont d'abord converties en PK3 chiffrés
+                // (pk3_from_clear), donc le déchiffrement de Growth redonne
+                // exactement ce u16 ; les fiches chiffrées vanilla (ROM randomisée)
+                // passent par le même déchiffrement du décodeur gen3.
+                let internal = if looks_clear_pk3(record) {
+                    half_word(record, 0x20).unwrap_or(0)
+                } else {
+                    internal_species(record).unwrap_or(0)
+                };
+                match sp.resolve(internal) {
+                    Some(r) if r.national_trusted => EspeceRom {
+                        national: r.national,
+                        nom: r.name,
+                    },
+                    // Numéro national pas fiable (numérotation propre au hack) :
+                    // on transmet quand même le vrai nom lu dans la ROM.
+                    Some(r) => EspeceRom {
+                        national: 0,
+                        nom: r.name,
+                    },
+                    None => EspeceRom {
+                        national: 0,
+                        nom: String::new(),
+                    },
+                }
+            })
+            .collect()
     }
 
     pub fn has_battle(&self) -> bool {
@@ -583,6 +643,7 @@ mod tests {
             fire_leaf: false,
             found: None,
             clear_team: false,
+            rom_species: None,
         };
         let mut ewram = vec![0; 0x40000];
         let first = pk3(8);
@@ -632,6 +693,7 @@ mod tests {
                 fire_leaf: false,
                 found: None,
                 clear_team: false,
+                rom_species: None,
             }),
         );
         let mut ewram = vec![0; 0x40000];
@@ -697,6 +759,7 @@ mod tests {
             fire_leaf: true,
             found: None,
             clear_team: false,
+            rom_species: None,
         };
         assert!(!gba.is_hack());
         // Fiches chiffrées vanilla, hash inconnu (ROM randomisée lue via `preferred`) :
@@ -727,6 +790,7 @@ mod tests {
                 fire_leaf: true,
                 found: None,
                 clear_team: false,
+                rom_species: None,
             }),
         );
         let mut ewram = vec![0; 0x40000];
@@ -748,6 +812,7 @@ mod tests {
                 fire_leaf: false,
                 found: None,
                 clear_team: false,
+                rom_species: None,
             }),
         );
         let mut ewram = vec![0; 0x40000];
@@ -769,6 +834,7 @@ mod tests {
                 fire_leaf: true,
                 found: None,
                 clear_team: false,
+                rom_species: None,
             }),
         );
         let mut ewram = vec![0; 0x40000];
@@ -837,6 +903,7 @@ mod tests {
                 fire_leaf: true,
                 found: None,
                 clear_team: false,
+                rom_species: None,
             };
             let mut ewram = vec![0; 0x40000];
             set(&mut ewram, FIRE_LEAF.count, &zone[..1]);
@@ -858,6 +925,112 @@ mod tests {
         }
     }
 
+    /// ROM synthétique au format attendu par `rominfo::analyze` : en-tête GBA avec
+    /// pointeur 0x144 vers une table de 252 noms (« ?????????? » puis « ESP1 » à
+    /// « ESP251 »), table « index interne -> national » valant 1..=251. Assez pour
+    /// que `resolve(i)` rende { national: i, nom: "ESP{i}" } pour 1..=251, fiable
+    /// jusqu'à l'index 251 (préfixe Gen 3).
+    fn rom_synthetique() -> Vec<u8> {
+        const N: usize = 251;
+        const ENTRY: usize = 11;
+        let names_off = 0x200usize;
+        let nat_off = (names_off + (N + 1) * ENTRY + 1) & !1;
+        let mut rom = vec![0xFFu8; nat_off + N * 2 + 16];
+        rom[0xAC..0xB8].copy_from_slice(b"BPRE01\x96\x00\x00\x00\x00\x00");
+        rom[0x144..0x148].copy_from_slice(&(0x0800_0000u32 + names_off as u32).to_le_bytes());
+        // Pointeur 0x148 incohérent : la borne par la table des attaques est ignorée.
+        rom[0x148..0x14C].copy_from_slice(&0x0800_0100u32.to_le_bytes());
+        let enc = |s: &str| -> Vec<u8> {
+            s.chars()
+                .map(|c| match c {
+                    'A'..='Z' => 0xBB + (c as u8 - b'A'),
+                    '0'..='9' => 0xA1 + (c as u8 - b'0'),
+                    '?' => 0xAC,
+                    _ => panic!("caractère non encodable en test : {c}"),
+                })
+                .collect()
+        };
+        for i in 0..=N {
+            let name = if i == 0 {
+                "??????????".to_string()
+            } else {
+                format!("ESP{i}")
+            };
+            let raw = enc(&name);
+            let start = names_off + i * ENTRY;
+            rom[start..start + raw.len()].copy_from_slice(&raw);
+            rom[start + raw.len()] = 0xFF;
+        }
+        for k in 0..N {
+            rom[nat_off + 2 * k..nat_off + 2 * k + 2]
+                .copy_from_slice(&((k + 1) as u16).to_le_bytes());
+        }
+        rom
+    }
+
+    #[test]
+    fn gba_hack_especes_lues_dans_la_rom() {
+        // Fiche en clair d'Unbound (Embrylex, index interne 246 à +0x20) : convertie
+        // en PK3 chiffré à l'émission, le déchiffrement de Growth redonne 246, que
+        // l'analyse de la ROM synthétique résout en national 246 avec un vrai nom.
+        let sp =
+            romp_pkmem::rominfo::analyze(&rom_synthetique()).expect("ROM synthétique analysable");
+        let zone = clear_zone("unbound");
+        let mut watch = Watch::with_source(
+            "BPRE".into(),
+            Source::Gba(Gba {
+                layout: None,
+                preferred: Some(FIRE_LEAF),
+                fire_leaf: true,
+                found: None,
+                clear_team: false,
+                rom_species: Some(sp.clone()),
+            }),
+        );
+        let mut ewram = vec![0; 0x40000];
+        set(&mut ewram, FIRE_LEAF.count, &zone[..1]);
+        set(&mut ewram, FIRE_LEAF.party, &zone[1..]);
+        let [Some(RunnerMsg::NuzlockeTeam(Some(team))), None] =
+            watch.update_gba(&ewram, &[], true, false)
+        else {
+            panic!("équipe émise pour le hack en clair");
+        };
+        assert_eq!(team.especes.len(), 1);
+        assert_eq!(team.especes[0].national, 246);
+        assert_eq!(team.especes[0].nom, "ESP246");
+        // Fiche chiffrée vanilla (ROM randomisée, ex. Run & Bun) : la sous-structure
+        // Growth est déchiffrée comme le fait le décodeur gen3.
+        let gba = Gba {
+            layout: None,
+            preferred: Some(FIRE_LEAF),
+            fire_leaf: true,
+            found: None,
+            clear_team: false,
+            rom_species: Some(sp.clone()),
+        };
+        let especes = gba.especes_rom(&pk3(5));
+        assert_eq!(especes.len(), 1);
+        assert_eq!(especes[0].national, 25); // pk3(5) porte l'espèce interne 25
+        assert_eq!(especes[0].nom, "ESP25");
+        // ROM reconnue par SHA-1 (layout Some) : aucune espèce, même avec une analyse.
+        let gba = Gba {
+            layout: Some(EMERALD),
+            preferred: Some(EMERALD),
+            fire_leaf: false,
+            found: None,
+            clear_team: false,
+            rom_species: Some(sp),
+        };
+        assert!(gba.especes_rom(&pk3(5)).is_empty());
+        // ROM non analysable : vecteur vide.
+        let gba = Gba {
+            layout: None,
+            rom_species: None,
+            ..gba
+        };
+        assert!(gba.especes_rom(&pk3(5)).is_empty());
+    }
+
     #[test]
     fn gba_clear_party_emits_nothing_when_invariants_fail() {
         let zone = clear_zone("unbound");
@@ -867,6 +1040,7 @@ mod tests {
             fire_leaf: true,
             found: None,
             clear_team: false,
+            rom_species: None,
         };
         let mut ewram = vec![0; 0x40000];
         set(&mut ewram, FIRE_LEAF.count, &zone[..1]);

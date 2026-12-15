@@ -493,13 +493,20 @@ impl Watch {
     }
 
     fn team_packet(&self, bytes: &[u8]) -> NuzlockeTeam {
+        // hack uniquement pour une équipe GBA lue en clair (CFRU : Kanto Reforged,
+        // Unbound) ; un hash SHA-1 inconnu avec fiches chiffrées (ROM randomisée)
+        // reste un jeu reconnu. GB/GBC, DS et 3DS restent des jeux reconnus.
+        // idem pour `especes` : seules les ROM hacks GBA sans layout reconnu en
+        // bénéficient des espèces lues dans la ROM.
+        let (hack, especes) = match &self.source {
+            Source::Gba(gba) => (gba.is_hack(), gba.especes_rom(bytes)),
+            _ => (false, Vec::new()),
+        };
         NuzlockeTeam {
             code: self.code.clone(),
             bytes: bytes.to_vec(),
-            // hack uniquement pour une équipe GBA lue en clair (CFRU : Kanto Reforged,
-            // Unbound) ; un hash SHA-1 inconnu avec fiches chiffrées (ROM randomisée)
-            // reste un jeu reconnu. GB/GBC, DS et 3DS restent des jeux reconnus.
-            hack: matches!(&self.source, Source::Gba(gba) if gba.is_hack()),
+            hack,
+            especes,
         }
     }
 }

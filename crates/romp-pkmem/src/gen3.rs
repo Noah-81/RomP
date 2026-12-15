@@ -276,6 +276,18 @@ pub fn pk3_from_clear(clear: &[u8]) -> Option<[u8; PK3_PARTY_SIZE]> {
     Some(out)
 }
 
+/// Index d'espèce interne d'une fiche PK3 de 100 octets : le u16 en tête de la
+/// sous-structure Growth, après déchiffrement et remise en ordre G A E M.
+/// Ne vérifie pas la somme de contrôle (appelé sur des fiches déjà validées
+/// ailleurs) ; None si la fiche n'a pas la taille d'un PK3.
+pub fn internal_species(bytes: &[u8]) -> Option<u16> {
+    if bytes.len() != PK3_PARTY_SIZE {
+        return None;
+    }
+    let data = unshuffle(bytes, u32_at(bytes, 0), u32_at(bytes, 4));
+    Some(u16_at(&data, 0))
+}
+
 /// Décode un Pokémon d'équipe de 100 octets, en vérifiant la somme de contrôle.
 pub fn decode_party(bytes: &[u8]) -> Result<Gen3Pokemon, Gen3Error> {
     if bytes.len() != PK3_PARTY_SIZE {

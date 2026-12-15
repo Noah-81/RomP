@@ -156,6 +156,17 @@ pub struct NuzlockeLayout {
     pub battle_table: Option<u32>,
 }
 
+/// One team member's species as read from the ROM itself (GBA hack follow-up):
+/// the true national number and the true name, taken from the ROM's own tables.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EspeceRom {
+    /// National number; 0 when it is not reliable (index past the ROM's
+    /// trusted range, unknown index, placeholder slot).
+    pub national: u16,
+    /// Name read in the ROM; empty when unknown.
+    pub nom: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NuzlockeTeam {
     pub code: String,
@@ -168,6 +179,11 @@ pub struct NuzlockeTeam {
     /// version, so the field is present on the wire.
     #[serde(default)]
     pub hack: bool,
+    /// Species read from the ROM, one entry per team record, in the same order as
+    /// `bytes`' records. Empty when the ROM could not be analyzed or the game is not
+    /// concerned (official ROM, GB/GBC, DS, 3DS). `default` is the same safety net.
+    #[serde(default)]
+    pub especes: Vec<EspeceRom>,
 }
 
 /// One wild opponent of a 3DS battle, as the Atelier's horde format wants it.
@@ -406,6 +422,7 @@ mod tests {
                 code: "0004000000055E00".into(),
                 bytes: vec![1, 2, 3],
                 hack: false,
+                especes: Vec::new(),
             },
             opponent: Vec::new(),
             map: 259,
@@ -432,6 +449,7 @@ mod tests {
                 code: "CPUF".into(),
                 bytes: vec![9],
                 hack: false,
+                especes: Vec::new(),
             },
             opponent: vec![7; 236],
             map: 343,
@@ -452,10 +470,43 @@ mod tests {
             code: "BPEE".into(),
             bytes: vec![1, 2, 3],
             hack: true,
+            especes: Vec::new(),
         };
         let bytes = postcard::to_stdvec(&RunnerMsg::NuzlockeTeam(Some(team.clone()))).unwrap();
         let back: RunnerMsg = postcard::from_bytes(&bytes).unwrap();
         assert_eq!(back, RunnerMsg::NuzlockeTeam(Some(team)));
+    }
+
+    #[test]
+    fn a_team_with_especes_round_trips_through_postcard() {
+        // Le champ `especes` (espèces lues dans la ROM d'un hack GBA) suit le même
+        // chemin postcard que le reste du paquet.
+        let team = NuzlockeTeam {
+            code: "BPRE".into(),
+            bytes: vec![0; 100],
+            hack: false,
+            especes: vec![
+                EspeceRom {
+                    national: 246,
+                    nom: "Embrylex".into(),
+                },
+                EspeceRom {
+                    national: 0,
+                    nom: String::new(),
+                },
+            ],
+        };
+        let bytes = postcard::to_stdvec(&RunnerMsg::NuzlockeTeam(Some(team.clone()))).unwrap();
+        let back: RunnerMsg = postcard::from_bytes(&bytes).unwrap();
+        assert_eq!(back, RunnerMsg::NuzlockeTeam(Some(team.clone())));
+        // Une équipe sans espèces (jeu reconnu) a un vecteur vide sur le fil.
+        let plain = NuzlockeTeam {
+            especes: Vec::new(),
+            ..team
+        };
+        let bytes = postcard::to_stdvec(&RunnerMsg::NuzlockeTeam(Some(plain.clone()))).unwrap();
+        let back: RunnerMsg = postcard::from_bytes(&bytes).unwrap();
+        assert_eq!(back, RunnerMsg::NuzlockeTeam(Some(plain)));
     }
 
     #[test]
