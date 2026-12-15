@@ -516,7 +516,11 @@ fn run(args: &Args, frontend: &mut Frontend, link: &Link) -> anyhow::Result<()> 
                 AppMsg::WatchNuzlocke(layouts) => {
                     let core_name = args.core.file_stem().and_then(|s| s.to_str());
                     nuzlocke = match core_name {
-                        Some("mgba_libretro") => nuzlocke::Watch::new_gba(&rom),
+                        // mGBA sert le GBA et le GB/GBC : une ROM GBA passe new_gba,
+                        // une ROM GB échoue au contrôle d'en-tête et passe new_gb.
+                        Some("mgba_libretro") => {
+                            nuzlocke::Watch::new_gba(&rom).or_else(|| nuzlocke::Watch::new_gb(&rom))
+                        }
                         Some("melondsds_libretro") => nuzlocke::Watch::new(&rom, layouts),
                         // The 3DS title id and memory come from the core's Rompagnons extension;
                         // a core without those symbols gets no live tracking, not an error.
@@ -674,6 +678,23 @@ fn run(args: &Args, frontend: &mut Frontend, link: &Link) -> anyhow::Result<()> 
                         watch.update_gba(
                             ewram.unwrap_or_default(),
                             iwram.unwrap_or_default(),
+                            team_due,
+                            encounter_due,
+                        )
+                    } else if watch.is_gb() {
+                        // En mode GB, mGBA expose la WRAM via sa memory map libretro
+                        // (banque 0 en 0xC000, banque courante en 0xD000) ;
+                        // RETRO_MEMORY_SYSTEM_RAM renvoie NULL.
+                        // SAFETY: the watch only reads these views, between calls into the core.
+                        let (bank0, bank1) = unsafe {
+                            (
+                                romp_cheevos::mapped_region(0xC000),
+                                romp_cheevos::mapped_region(0xD000),
+                            )
+                        };
+                        watch.update_gb(
+                            bank0.unwrap_or_default(),
+                            bank1.unwrap_or_default(),
                             team_due,
                             encounter_due,
                         )

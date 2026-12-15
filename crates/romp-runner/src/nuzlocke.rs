@@ -1,3 +1,5 @@
+#[path = "nuzlocke_gb.rs"]
+mod gb;
 #[path = "nuzlocke_gba.rs"]
 mod gba;
 
@@ -90,6 +92,7 @@ enum Source {
     Detect(Detect),
     ThreeDs(ThreeDs),
     Gba(gba::Gba),
+    Gb(gb::Gb),
 }
 
 struct Detect {
@@ -154,6 +157,48 @@ impl Watch {
 
     pub fn is_gba(&self) -> bool {
         matches!(self.source, Source::Gba(_))
+    }
+
+    /// Un watch Game Boy / Game Boy Color : le jeu est identifié depuis l'en-tête
+    /// de la ROM et lu dans la WRAM via un profil `romp-pkmem`. Aucun profil
+    /// correspondant : None, pas d'erreur.
+    pub fn new_gb(rom: &LoadedRom) -> Option<Self> {
+        let (code, gb) = gb::Gb::new(rom)?;
+        Some(Self::with_source(code, Source::Gb(gb)))
+    }
+
+    pub fn is_gb(&self) -> bool {
+        matches!(self.source, Source::Gb(_))
+    }
+
+    /// Même forme que `update_gba` : les octets bruts de l'équipe et de l'adversaire
+    /// ne sont émis que quand le décodage du profil a réussi, et la rencontre repasse
+    /// par `confirm_encounter` (deux lectures stables, dédoublonnage par clé).
+    pub fn update_gb(
+        &mut self,
+        bank0: &[u8],
+        bank1: &[u8],
+        team_due: bool,
+        encounter_due: bool,
+    ) -> [Option<RunnerMsg>; 2] {
+        let sample = match &self.source {
+            Source::Gb(gb) => gb.read(bank0, bank1),
+            _ => return [None, None],
+        };
+        let team = if team_due {
+            sample
+                .team
+                .as_deref()
+                .and_then(|bytes| self.update_team(bytes))
+        } else {
+            None
+        };
+        let encounter = if encounter_due {
+            self.confirm_encounter(sample.wild, sample.team.as_deref().unwrap_or_default())
+        } else {
+            None
+        };
+        [team, encounter]
     }
 
     pub fn update_gba(
@@ -242,6 +287,7 @@ impl Watch {
             Source::ThreeDs(_) => true,
             Source::Detect(_) => false,
             Source::Gba(gba) => gba.has_battle(),
+            Source::Gb(gb) => gb.has_battle(),
         };
         if !worth {
             return false;
@@ -277,7 +323,9 @@ impl Watch {
             }
             // A detected team gets no battle or encounter tracking.
             Source::Detect(detect) => (detect.update(ram, team_due).unwrap_or(&[]), None, false),
-            Source::ThreeDs(_) | Source::Gba(_) => unreachable!("handled separately"),
+            Source::ThreeDs(_) | Source::Gba(_) | Source::Gb(_) => {
+                unreachable!("handled separately")
+            }
         };
         if let Some(bytes) = overlay.as_deref() {
             team_bytes = bytes;
