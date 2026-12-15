@@ -163,16 +163,18 @@ fn rom_pointer_offset(ptr: u32) -> Option<usize> {
 }
 
 /// Une entrée de nom est valide si elle contient le terminateur 0xFF précédé
-/// d'au moins un caractère (un nom d'espèce n'est jamais vide), si tous les
-/// octets avant sont des caractères Gen 3 et si le remplissage après est
-/// 0x00 ou 0xFF.
+/// d'au moins un caractère (un nom d'espèce n'est jamais vide) et si tous les
+/// octets avant le 0xFF sont des caractères Gen 3. Le remplissage après le
+/// 0xFF est ignoré : certaines traductions (ex. Run & Bun FR) y laissent des
+/// résidus non nuls. La fin de table n'est PAS détectée par ce remplissage :
+/// elle est bornée par le pointeur 0x148 ou par la première entrée dont les
+/// octets avant le 0xFF sont invalides (table des attaques, remplissage 0xFF).
 fn is_valid_name_entry(entry: &[u8]) -> bool {
     let end = match entry.iter().position(|&b| b == 0xFF) {
         Some(end) if end >= 1 => end,
         _ => return false,
     };
     entry[..end].iter().all(|&b| is_gen3_text_byte(b))
-        && entry[end + 1..].iter().all(|&b| b == 0x00 || b == 0xFF)
 }
 
 /// Compte les entrées de noms valides consécutives depuis `names_off`.
@@ -574,6 +576,36 @@ mod tests {
         assert_eq!(sp.resolve(261), None); // hors table maintenant
     }
 
+    #[test]
+    fn dirty_padding_after_terminator_is_accepted() {
+        // Résidu de traduction après le 0xFF (comme Run & Bun FR, entrée 317 :
+        // « 5c 13 » au lieu de « 00 00 ») : l'entrée reste valide et ne tronque
+        // pas la table.
+        let (mut rom, _) = synth_rom();
+        let start = 0x200 + 100 * NAME_ENTRY_LEN;
+        let raw_len = enc("ESP100").len();
+        rom[start + raw_len + 1..start + NAME_ENTRY_LEN].copy_from_slice(&[0x5C, 0x13, 0x5C, 0x13]);
+        let sp = analyze(&rom).expect("remplissage sale toléré après le 0xFF");
+        assert_eq!(sp.len(), 261);
+        assert_eq!(sp.resolve(100).unwrap().name, "ESP100");
+        assert_eq!(sp.trusted_national_max(), 251);
+    }
+
+    #[test]
+    fn invalid_byte_before_terminator_still_truncates() {
+        // Un octet hors jeu de caractères AVANT le 0xFF invalide l'entrée et
+        // stoppe le balayage : la table n'est pas lue au-delà.
+        let (raw_names, national, _) = synth_names();
+        let mut raw_names = raw_names[..252].to_vec();
+        let national = national[..252].to_vec();
+        raw_names.push(vec![0x20, 0xBB]); // 0x20 n'est pas un caractère Gen 3
+        let rom = build_rom(&raw_names, &national);
+        let sp = analyze(&rom).unwrap();
+        assert_eq!(sp.len(), 252); // tronquée à la première entrée invalide
+        assert_eq!(sp.resolve(251).unwrap().national, 251);
+        assert_eq!(sp.resolve(252), None);
+    }
+
     /// ROM synthétique en ordre Gen 3 : 1..=251, 25 vides, 252..=386, puis une
     /// queue personnalisée jusqu'à `tail_len` entrées nationales.
     fn synth_gen3_order(tail_len: usize) -> (Vec<Vec<u8>>, Vec<u16>) {
@@ -877,5 +909,28 @@ mod tests {
         let g = sp.resolve(528).unwrap();
         assert_eq!(g.national, 528);
         assert!(g.national_trusted);
+    }
+
+    #[test]
+    fn rom_run_and_bun_fr() {
+        let Some(rom) = rom_path(
+            "ROMP_TEST_ROM_RUNBUN_FR",
+            "/home/noah/.local/share/Romp/roms/server-97a15947/gba/47/Pokémon Run & Bun FR.gba",
+        ) else {
+            return;
+        };
+        let sp = analyze(&rom).expect("Run & Bun FR analysable");
+        // Entrée 317 a un remplissage sale après le 0xFF ("5c 13") : elle ne
+        // doit pas tronquer la table (1234 entrées comme la version anglaise).
+        assert_eq!(sp.len(), 1234);
+        let r = sp.resolve(1).unwrap();
+        assert_eq!((r.national, r.name.as_str()), (1, "Bulbizarre"));
+        let r317 = sp.resolve(317).unwrap();
+        assert_eq!(r317.name, "Avaltout"); // nom non vide malgré le remplissage sale
+        assert!(r317.national_trusted);
+        // 12 ancres concordantes (noms français) : toute la table est fiable.
+        assert_eq!(sp.trusted_national_max(), 1233);
+        assert_eq!(sp.anchors().len(), 12);
+        assert!(sp.anchors().iter().all(|a| a.matches));
     }
 }
