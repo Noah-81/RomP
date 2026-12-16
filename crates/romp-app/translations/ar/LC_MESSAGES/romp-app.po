@@ -1127,3 +1127,70 @@ msgstr ""
 msgid "Not used"
 msgstr ""
 
+#: crates/romp-app/ui/app.slint
+msgid "Rompagnons sets up the right emulator for each game and runs it in a sandbox."
+msgstr "يجهّز Rompagnons المحاكي المناسب لكل لعبة ويشغّله داخل ساندبوكس."
+
+#: crates/romp-app/ui/app.slint
+msgid "Rompagnons works with RomM 5.0 or newer."
+msgstr "يعمل Rompagnons مع RomM 5.0 أو أحدث."
+
+#: crates/romp-app/ui/app.slint
+msgid "This computer has no keychain, so your sign-in will be kept in a file in Rompagnons' data folder that only your user account can read."
+msgstr "لا توجد سلسلة مفاتيح على هذا الكمبيوتر، لذلك ستُحفظ بيانات تسجيل دخولك في ملف داخل مجلد بيانات Rompagnons لا يستطيع قراءته إلا حساب المستخدم الخاص بك."
+
+#: crates/romp-app/ui/app.slint
+msgid "Rompagnons {} is available. Run “brew upgrade romp” to update."
+msgstr "يتوفر الإصدار {} من Rompagnons. نفّذ “brew upgrade romp” للتحديث."
+
+#: crates/romp-app/ui/app.slint
+msgid "Rompagnons {} is available."
+msgstr "يتوفر الإصدار {} من Rompagnons."
+
+#: crates/romp-app/ui/app.slint
+msgid "Hide until Rompagnons restarts"
+msgstr "إخفاء حتى إعادة تشغيل Rompagnons"
+
+#: crates/romp-app/ui/app.slint
+msgid "Once a day, Rompagnons asks GitHub for its newest version, and tells you when there is one."
+msgstr "مرة في اليوم، يسأل Rompagnons موقع GitHub عن أحدث إصدار له، ويخبرك عند توفره."
+
+#: crates/romp-app/ui/app.slint
+msgid "Games with achievements show them as you play. Rompagnons keeps a sign-in token, not your password."
+msgstr "الألعاب التي فيها إنجازات تعرضها أثناء اللعب. يحتفظ Rompagnons بتوكن تسجيل الدخول، لا بكلمة مرورك."
+
+#: crates/romp-app/ui/app.slint
+msgid "Earn achievements while you play. Rompagnons keeps a sign-in token, not your password."
+msgstr "اكسب الإنجازات أثناء اللعب. يحتفظ Rompagnons بتوكن تسجيل الدخول، لا بكلمة مرورك."
+
+#: crates/romp-app/ui/app.slint
+msgid "Only for when this computer can open RomM's library folder itself: RomM runs here, or its library is mounted here. Choose the folder that holds RomM's roms folder, and games found in it play from there instead of being downloaded. Rompagnons only reads that folder, and its own downloads stay where they are. Emulators run in Rompagnons' sandbox, which stops them writing there on macOS and, as far as the system allows, on Windows and Linux."
+msgstr "فقط عندما يستطيع هذا الكمبيوتر فتح مجلد مكتبة RomM بنفسه: RomM يعمل هنا، أو مكتبته موصولة بهذا الكمبيوتر. اختر المجلد الذي يحتوي على مجلد roms الخاص بـ RomM، وستُشغَّل الألعاب الموجودة فيه من هناك بدل تنزيلها. Rompagnons يقرأ ذلك المجلد فقط، وتنزيلاته تبقى في مكانها. تعمل المحاكيات داخل ساندبوكس Rompagnons الذي يمنعها من الكتابة هناك على macOS، وكذلك على Windows و Linux بقدر ما يسمح النظام."
+
+#: crates/romp-app/ui/app.slint
+msgid "What’s new in Rompagnons {}"
+msgstr "ما الجديد في Rompagnons {}"
+
+#: crates/romp-app/ui/app.slint
+msgid "Rompagnons and the emulators it downloads are each covered by their own license."
+msgstr "لكلٍّ من Rompagnons والمحاكيات التي ينزّلها ترخيص خاص به."
+
+#: crates/romp-app/ui/game.slint
+msgid "Not verified"
+msgstr "غير مُتحقَّق منه"
+
+#: crates/romp-app/ui/game.slint
+msgid "Start the Nuzlocke"
+msgstr "ابدأ تحدي Nuzlocke"
+
+#: crates/romp-app/ui/game.slint
+msgid "Click again to confirm"
+msgstr "انقر مرة أخرى للتأكيد"
+
+#: crates/romp-app/ui/game.slint
+msgid "To remove"
+msgstr "للإزالة"
+
+#: app.slint
+msgid "Rompagnons is based on RomP by Beshr Kayali Reinholdsson (https://github.com/RompEmu/RomP), under the GPL-3.0 license."
+msgstr "يستند Rompagnons إلى RomP من Beshr Kayali Reinholdsson (https://github.com/RompEmu/RomP) بموجب ترخيص GPL-3.0."
