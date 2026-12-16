@@ -92,7 +92,14 @@ jobs:
               ;;
             Windows)
               7z x -bso0 -oapp dist/*-windows-*.zip
-              echo "ROMP=$(ls "$PWD"/app/*/romp.exe)" >> "$GITHUB_ENV"
+              # The program ships under its published name only: rompagnons.exe.
+              exe=$(ls "$PWD"/app/*/rompagnons.exe 2>/dev/null || true)
+              if [ -z "$exe" ]; then
+                echo "::error::no rompagnons.exe found in the Windows package"
+                ls -laR app
+                exit 1
+              fi
+              echo "ROMP=$exe" >> "$GITHUB_ENV"
               ;;
           esac
       - name: Play the test games
