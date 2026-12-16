@@ -11,6 +11,7 @@ pub mod profile;
 pub mod ram;
 pub mod rominfo;
 pub mod save;
+pub mod species_names;
 
 #[cfg(test)]
 mod tests {

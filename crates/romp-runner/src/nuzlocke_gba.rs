@@ -1089,6 +1089,86 @@ mod tests {
         assert!(gba.especes_rom(&pk3(5)).is_empty());
     }
 
+    /// Fiche PK3 chiffrée portant l'espèce interne `espece` (comme `pk3`, mais
+    /// avec l'espèce choisie dans la sous-structure Growth).
+    fn pk3_espece(pid: u32, espece: u16) -> [u8; PK3_SIZE] {
+        let mut record = pk3(pid);
+        let ot = 0x0102_0304u32;
+        let key = pid ^ ot;
+        let growth = usize::from(POSITIONS[(pid % 24) as usize * 4]) * 12;
+        record[0x20 + growth..0x24 + growth]
+            .copy_from_slice(&(key ^ u32::from(espece)).to_le_bytes());
+        record
+    }
+
+    /// ROM synthétique en ordre National 1..=400, sauf index 400 : nom « Gallame »
+    /// avec le numéro 999 (propre au hack). Confiance au préfixe 386 (l'ancre
+    /// Gallame discorde), donc l'index 400 n'est résolu que par le nom (475).
+    fn rom_synthetique_gallame() -> Vec<u8> {
+        const N: usize = 400;
+        const ENTRY: usize = 11;
+        let names_off = 0x200usize;
+        let nat_off = (names_off + (N + 1) * ENTRY + 1) & !1;
+        let mut rom = vec![0xFFu8; nat_off + N * 2 + 16];
+        rom[0xAC..0xB8].copy_from_slice(b"BPRE01\x96\x00\x00\x00\x00\x00");
+        rom[0x144..0x148].copy_from_slice(&(0x0800_0000u32 + names_off as u32).to_le_bytes());
+        rom[0x148..0x14C].copy_from_slice(&0x0800_0100u32.to_le_bytes());
+        let enc = |s: &str| -> Vec<u8> {
+            s.chars()
+                .map(|c| match c {
+                    'A'..='Z' => 0xBB + (c as u8 - b'A'),
+                    'a'..='z' => 0xD5 + (c as u8 - b'a'),
+                    '0'..='9' => 0xA1 + (c as u8 - b'0'),
+                    '?' => 0xAC,
+                    _ => panic!("caractère non encodable en test : {c}"),
+                })
+                .collect()
+        };
+        for i in 0..=N {
+            let name = if i == 0 {
+                "??????????".to_string()
+            } else if i == N {
+                "Gallame".to_string()
+            } else {
+                format!("ESP{i}")
+            };
+            let raw = enc(&name);
+            let start = names_off + i * ENTRY;
+            rom[start..start + raw.len()].copy_from_slice(&raw);
+            rom[start + raw.len()] = 0xFF;
+        }
+        for k in 0..N {
+            let v = if k == N - 1 { 999 } else { (k + 1) as u16 };
+            rom[nat_off + 2 * k..nat_off + 2 * k + 2].copy_from_slice(&v.to_le_bytes());
+        }
+        rom
+    }
+
+    #[test]
+    fn gba_hack_espece_resolue_par_nom_envoie_le_national() {
+        // Au-delà de trusted_national_max, un nom officiel retrouvé par
+        // `national_by_name` rend l'entrée fiable : le runner envoie le numéro
+        // National (ici 475 pour « Gallame » à l'index 400), sans autre changement.
+        let sp = romp_pkmem::rominfo::analyze(&rom_synthetique_gallame())
+            .expect("ROM synthétique analysable");
+        assert_eq!(sp.trusted_national_max(), 386);
+        let r = sp.resolve(400).unwrap();
+        assert_eq!(r.national, 475);
+        assert!(r.national_trusted);
+        assert!(r.via_name);
+        let gba = Gba {
+            layout: None,
+            preferred: Some(FIRE_LEAF),
+            rom_code: *b"BPRE",
+            clear_team: false,
+            rom_species: Some(sp),
+        };
+        let especes = gba.especes_rom(&pk3_espece(5, 400));
+        assert_eq!(especes.len(), 1);
+        assert_eq!(especes[0].national, 475);
+        assert_eq!(especes[0].nom, "Gallame");
+    }
+
     #[test]
     fn gba_clear_party_emits_nothing_when_invariants_fail() {
         let zone = clear_zone("unbound");
