@@ -143,12 +143,30 @@ fn rom_command(path: &str) -> ExitCode {
     for internal in [1u16, 252, 277, 386, 411, 528, last] {
         match species.resolve(internal) {
             Some(r) => println!(
-                "  index {internal:>4} -> national {:>4} « {} » (fiable : {})",
-                r.national, r.name, r.national_trusted
+                "  index {internal:>4} -> national {:>4} « {} » (fiable : {}{})",
+                r.national,
+                r.name,
+                r.national_trusted,
+                if r.via_name { ", via le nom" } else { "" }
             ),
             None => println!("  index {internal:>4} -> aucune espèce"),
         }
     }
+    // Récapitulatif au-delà de la confiance : combien d'index sont retrouvés par
+    // le nom, combien restent sans numéro National fiable.
+    let trusted = species.trusted_national_max();
+    let mut via_nom = 0u32;
+    let mut sans_fiable = 0u32;
+    for internal in (trusted + 1)..=last {
+        match species.resolve(internal) {
+            Some(r) if r.via_name => via_nom += 1,
+            Some(_) => sans_fiable += 1,
+            None => {}
+        }
+    }
+    println!(
+        "au-delà de l'index {trusted} : {via_nom} résolus par le nom, {sans_fiable} sans numéro fiable"
+    );
     ExitCode::SUCCESS
 }
 

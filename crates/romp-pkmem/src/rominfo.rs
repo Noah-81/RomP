@@ -71,9 +71,14 @@ pub struct RomSpecies {
 pub struct ResolvedSpecies {
     pub national: u16,
     pub name: String,
-    /// Vrai si l'index interne est <= `trusted_national_max` : au-delà, la ROM
-    /// hack numérote selon son propre ordre et le numéro n'est pas le National.
+    /// Vrai si le numéro National est fiable : index <= `trusted_national_max`,
+    /// ou retrouvé par le nom au-delà (voir `via_name`). Au-delà sans
+    /// correspondance par nom, la ROM hack numérote selon son propre ordre et
+    /// le numéro n'est pas le National.
     pub national_trusted: bool,
+    /// Vrai si le numéro National a été retrouvé par le nom de l'espèce
+    /// (`species_names::national_by_name`) au-delà de `trusted_national_max`.
+    pub via_name: bool,
 }
 
 /// Résultat de la comparaison d'une ancre avec la table nationale.
@@ -118,7 +123,7 @@ impl RomSpecies {
         if internal == 0 {
             return None;
         }
-        let national = *self.national.get(internal as usize - 1)?;
+        let mut national = *self.national.get(internal as usize - 1)?;
         if national == 0 {
             return None;
         }
@@ -126,10 +131,24 @@ impl RomSpecies {
         if is_placeholder_name(&name) {
             return None;
         }
+        let mut national_trusted = internal <= self.trusted_national_max;
+        let mut via_name = false;
+        if !national_trusted {
+            // Au-delà de la confiance, la ROM hack numérote selon son propre
+            // ordre : on retrouve le numéro National par le nom de l'espèce.
+            // Le sprite affiché est alors par construction celui du Pokémon
+            // dont on affiche le nom.
+            if let Some(by_name) = crate::species_names::national_by_name(&name) {
+                national = by_name;
+                national_trusted = true;
+                via_name = true;
+            }
+        }
         Some(ResolvedSpecies {
             national,
             name,
-            national_trusted: internal <= self.trusted_national_max,
+            national_trusted,
+            via_name,
         })
     }
 }
@@ -702,10 +721,41 @@ mod tests {
         let gallame = sp.anchors().iter().find(|a| a.internal == 528).unwrap();
         assert!(!gallame.matches);
         assert_eq!(gallame.actual_national, 423);
+        // La table dit 423, mais le nom officiel « Gallame » retrouve le
+        // National 475 : résolu par le nom, marqué fiable.
         let r = sp.resolve(528).unwrap();
-        assert_eq!(r.national, 423);
-        assert!(!r.national_trusted); // exposé comme non fiable
+        assert_eq!(r.national, 475);
+        assert!(r.national_trusted);
+        assert!(r.via_name);
         assert!(sp.resolve(411).unwrap().national_trusted);
+        assert!(!sp.resolve(411).unwrap().via_name);
+    }
+
+    #[test]
+    fn resolve_via_name_au_dela_de_trusted_max() {
+        // Ordre Gen 3 (confiance à 411) + queue avec un nom officiel à un index
+        // non fiable : le National est retrouvé par le nom.
+        let (mut raw_names, mut national) = synth_gen3_order(200);
+        raw_names[500] = enc("Dracaufeu");
+        national[499] = 999; // valeur propre au hack, fausse
+        let rom = build_rom(&raw_names, &national);
+        let sp = analyze(&rom).unwrap();
+        assert_eq!(sp.trusted_national_max(), 411);
+        let r = sp.resolve(500).unwrap();
+        assert_eq!((r.national, r.name.as_str()), (6, "Dracaufeu"));
+        assert!(r.national_trusted);
+        assert!(r.via_name);
+        // Nom hors liste officielle au-delà de 411 : comportement inchangé,
+        // numéro de la table exposé comme non fiable.
+        let r = sp.resolve(450).unwrap();
+        assert_eq!(r.national, 425); // valeur de la queue synthétique (387 + 38)
+        assert!(!r.national_trusted);
+        assert!(!r.via_name);
+        // Index fiable : jamais de résolution par le nom.
+        let r = sp.resolve(200).unwrap();
+        assert_eq!(r.national, 200);
+        assert!(r.national_trusted);
+        assert!(!r.via_name);
     }
 
     #[test]
@@ -854,15 +904,128 @@ mod tests {
             return;
         };
         let sp = analyze(&rom).expect("Kanto Reforged analysable");
+        assert_eq!(sp.len(), 1268);
         // Noms français de l'en-tête (pas l'ancienne table anglaise à 0x245EE0).
         let r = sp.resolve(1).unwrap();
         assert_eq!((r.national, r.name.as_str()), (1, "Bulbizarre"));
-        // Gallame (index 528) vaut 423 au lieu de 475 : numérotation propre au
-        // hack, la confiance s'arrête au préfixe Gen 3.
+        // Gallame (index 528) vaut 423 au lieu de 475 dans la table : la
+        // confiance s'arrête au préfixe Gen 3, mais le nom retrouve 475.
         assert_eq!(sp.trusted_national_max(), 411);
         let g = sp.resolve(528).unwrap();
-        assert_eq!(g.national, 423);
-        assert!(!g.national_trusted);
+        assert_eq!(g.national, 475);
+        assert!(g.national_trusted);
+        assert!(g.via_name);
+        // Au moins 800 index au-delà de 411 sont résolus par le nom.
+        let via_nom = ((sp.trusted_national_max() + 1)..sp.len() as u16)
+            .filter(|&i| sp.resolve(i).is_some_and(|r| r.via_name))
+            .count();
+        assert!(via_nom >= 800, "seulement {via_nom} résolus par le nom");
+    }
+
+    #[test]
+    fn rom_kanto_reforged_sans_desaccord_avec_unbound() {
+        let Some(kanto) = rom_path(
+            "ROMP_TEST_ROM_KANTO",
+            "/home/noah/.local/share/Romp/roms/server-97a15947/gba/38/Kanto-Reforged-v1.2.gba",
+        ) else {
+            return;
+        };
+        let Some(unbound) = rom_path(
+            "ROMP_TEST_ROM_UNBOUND",
+            "/home/noah/.local/share/Romp/roms/server-97a15947/gba/39/Pokemon Unbound (FR).gba",
+        ) else {
+            return;
+        };
+        let k = analyze(&kanto).expect("Kanto Reforged analysable");
+        let u = analyze(&unbound).expect("Unbound FR analysable");
+        // Table de référence Unbound (entièrement fiable) : nom normalisé -> National.
+        let mut reference: std::collections::HashMap<String, u16> =
+            std::collections::HashMap::new();
+        for internal in 1..u.len() as u16 {
+            if let Some(r) = u.resolve(internal) {
+                if r.national_trusted {
+                    reference
+                        .entry(crate::species_names::normalize(&r.name))
+                        .or_insert(r.national);
+                }
+            }
+        }
+        // Comparaison nom normalisé -> numéro des deux côtés, au-delà de 411,
+        // pour les noms officiels (résolus par le nom) présents chez Unbound.
+        // Les noms propres aux hacks (Fakemon « Manza! », « Sarmura! »…) sont
+        // exclus : ils n'ont pas de numéro National officiel.
+        let mut compares = 0u32;
+        let mut desaccords = 0u32;
+        for internal in (k.trusted_national_max() + 1)..k.len() as u16 {
+            if let Some(r) = k.resolve(internal) {
+                if !r.via_name {
+                    continue;
+                }
+                let key = crate::species_names::normalize(&r.name);
+                if let Some(&nat_unbound) = reference.get(&key) {
+                    compares += 1;
+                    if nat_unbound != r.national {
+                        desaccords += 1;
+                    }
+                }
+            }
+        }
+        assert!(
+            compares >= 300,
+            "seulement {compares} noms communs comparés"
+        );
+        assert_eq!(
+            desaccords, 0,
+            "{desaccords} désaccords avec la table d'Unbound"
+        );
+    }
+
+    #[test]
+    fn via_name_reste_faux_sur_les_index_fiables() {
+        // Sur les ROM dont la table est fiable (vanilla, Unbound, Run & Bun),
+        // via_name est toujours faux : aucun comportement ne change.
+        let roms = [
+            (
+                "ROMP_TEST_ROM_FIRERED",
+                "/home/noah/.local/share/Romp/roms/server-97a15947/gba/7/Pokémon Version Rouge Feu.gba",
+                412,
+                411,
+            ),
+            (
+                "ROMP_TEST_ROM_UNBOUND",
+                "/home/noah/.local/share/Romp/roms/server-97a15947/gba/39/Pokemon Unbound (FR).gba",
+                1294,
+                1293,
+            ),
+            (
+                "ROMP_TEST_ROM_RUNBUN",
+                "/home/noah/.cache/gba-direct/run-bun/game.gba",
+                1234,
+                1233,
+            ),
+            (
+                "ROMP_TEST_ROM_RUNBUN_FR",
+                "/home/noah/.local/share/Romp/roms/server-97a15947/gba/47/Pokémon Run & Bun FR.gba",
+                1234,
+                1233,
+            ),
+        ];
+        for (env, chemin, attendu_len, attendu_trusted) in roms {
+            let Some(rom) = rom_path(env, chemin) else {
+                continue;
+            };
+            let sp = analyze(&rom).expect("ROM analysable");
+            assert_eq!(sp.len(), attendu_len, "{chemin}");
+            assert_eq!(sp.trusted_national_max(), attendu_trusted, "{chemin}");
+            for internal in 1..sp.len() as u16 {
+                if let Some(r) = sp.resolve(internal) {
+                    assert!(!r.via_name, "{chemin} index {internal}");
+                    if internal <= sp.trusted_national_max() {
+                        assert!(r.national_trusted, "{chemin} index {internal}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]

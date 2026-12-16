@@ -16,3 +16,8 @@ Rompagnons is free software: you can redistribute it and/or modify it under
 the terms of the GNU General Public License as published by the Free Software
 Foundation, either version 3 of the License, or (at your option) any later
 version. See LICENSE for the full text.
+
+Bundled data: crates/romp-pkmem/data/species_names.tsv contains official
+Pokémon species names (national number, French/English name) taken from
+PokeAPI, https://github.com/PokeAPI/pokeapi, licensed under the BSD-3-Clause
+license.
